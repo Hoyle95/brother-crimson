@@ -311,7 +311,7 @@ fn show(desk: std.sync.Mutex<Desk>, level: std.sync.Atomic<u32>) -> u8 needs { u
 }
 
 pub fn main() -> u8 {
-    provide { ui.WindowHost, std.tasks.PoolTasks, Win } {
+    provide { ui.WindowHost, std.tasks.PoolTasks, Win, Alsa, OpenAl } {
         let desk = std.sync.Mutex.new(Desk {})
         let level = std.sync.Atomic.new<u32>(0)
         let stop = std.sync.Atomic.new<bool>(false)

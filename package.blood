@@ -8,7 +8,9 @@ Package {
         description: "A singing monk synthesiser"
     }
     ffi: Ffi {
-        symbols: ["waveOut*", "CreateEventW", "WaitForSingleObject", "CloseHandle", "VirtualAlloc", "VirtualFree", "memcpy", "memmove"]
+        symbols: ["waveOut*", "CreateEventW", "WaitForSingleObject", "CloseHandle", "VirtualAlloc", "VirtualFree", "memcpy", "memmove", "snd_pcm_*", "alc*", "al*", "usleep"]
+        macos: Link { frameworks: ["OpenAL"] }
+        linux: Link { libs: ["asound"] }
         windows: Link { libs: ["winmm"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
     }
     deps: [

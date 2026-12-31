@@ -9,21 +9,55 @@ priv const DONE: u64 = 1
 priv const BLOCKS: u64 = 4
 priv const BLOCK_FRAMES: u64 = 384
 priv const HEADER_BYTES: u64 = 48
+priv const ALSA_S16: i32 = 2
+priv const ALSA_INTERLEAVED: i32 = 3
+priv const ALSA_LATENCY_US: u32 = 40000
+priv const AL_STEREO16: i32 = 4355
+priv const AL_STATE: i32 = 4112
+priv const AL_PLAYING: i32 = 4114
+priv const AL_PROCESSED: i32 = 4118
 
 shareable extern service Win {
-    fn wave_open(mut out: u64, device: u32, @ptr format: [u64], event: u64, instance: u64, flags: u32) -> u32 = "waveOutOpen"
-    fn wave_prepare(out: u64, header: u64, size: u32) -> u32 = "waveOutPrepareHeader"
-    fn wave_unprepare(out: u64, header: u64, size: u32) -> u32 = "waveOutUnprepareHeader"
-    fn wave_write(out: u64, header: u64, size: u32) -> u32 = "waveOutWrite"
-    fn wave_reset(out: u64) -> u32 = "waveOutReset"
-    fn wave_close(out: u64) -> u32 = "waveOutClose"
-    fn event_new(security: u64, manual: i32, signalled: i32, name: u64) -> u64 = "CreateEventW"
-    fn event_wait(event: u64, ms: u32) -> u32 = "WaitForSingleObject"
-    fn handle_close(handle: u64) -> i32 = "CloseHandle"
-    fn memory_new(at: u64, size: u64, kind: u32, access: u32) -> u64 = "VirtualAlloc"
-    fn memory_free(at: u64, size: u64, kind: u32) -> i32 = "VirtualFree"
-    fn copy_in(to: u64, @ptr from: [u64], bytes: u64) -> u64 = "memcpy"
-    fn copy_out(@ptr mut to: [u64], from: u64, bytes: u64) -> u64 = "memmove"
+    @target(os: "windows") fn wave_open(mut out: u64, device: u32, @ptr format: [u64], event: u64, instance: u64, flags: u32) -> u32 = "waveOutOpen"
+    @target(os: "windows") fn wave_prepare(out: u64, header: u64, size: u32) -> u32 = "waveOutPrepareHeader"
+    @target(os: "windows") fn wave_unprepare(out: u64, header: u64, size: u32) -> u32 = "waveOutUnprepareHeader"
+    @target(os: "windows") fn wave_write(out: u64, header: u64, size: u32) -> u32 = "waveOutWrite"
+    @target(os: "windows") fn wave_reset(out: u64) -> u32 = "waveOutReset"
+    @target(os: "windows") fn wave_close(out: u64) -> u32 = "waveOutClose"
+    @target(os: "windows") fn event_new(security: u64, manual: i32, signalled: i32, name: u64) -> u64 = "CreateEventW"
+    @target(os: "windows") fn event_wait(event: u64, ms: u32) -> u32 = "WaitForSingleObject"
+    @target(os: "windows") fn handle_close(handle: u64) -> i32 = "CloseHandle"
+    @target(os: "windows") fn memory_new(at: u64, size: u64, kind: u32, access: u32) -> u64 = "VirtualAlloc"
+    @target(os: "windows") fn memory_free(at: u64, size: u64, kind: u32) -> i32 = "VirtualFree"
+    @target(os: "windows") fn copy_in(to: u64, @ptr from: [u64], bytes: u64) -> u64 = "memcpy"
+    @target(os: "windows") fn copy_out(@ptr mut to: [u64], from: u64, bytes: u64) -> u64 = "memmove"
+}
+
+shareable extern service Alsa {
+    @target(os: "linux") fn pcm_open(mut pcm: u64, @ptr name: [u8], stream: i32, mode: i32) -> i32 = "snd_pcm_open"
+    @target(os: "linux") fn pcm_setup(pcm: u64, format: i32, access: i32, channels: u32, rate: u32, resample: i32, latency_us: u32) -> i32 = "snd_pcm_set_params"
+    @target(os: "linux") fn pcm_write(pcm: u64, @ptr samples: [u64], frames: u64) -> i64 = "snd_pcm_writei"
+    @target(os: "linux") fn pcm_recover(pcm: u64, error: i32, silent: i32) -> i32 = "snd_pcm_recover"
+    @target(os: "linux") fn pcm_drop(pcm: u64) -> i32 = "snd_pcm_drop"
+    @target(os: "linux") fn pcm_close(pcm: u64) -> i32 = "snd_pcm_close"
+}
+
+shareable extern service OpenAl {
+    @target(os: "macos") fn device_open(name: u64) -> u64 = "alcOpenDevice"
+    @target(os: "macos") fn device_close(device: u64) -> i8 = "alcCloseDevice"
+    @target(os: "macos") fn context_new(device: u64, options: u64) -> u64 = "alcCreateContext"
+    @target(os: "macos") fn context_use(context: u64) -> i8 = "alcMakeContextCurrent"
+    @target(os: "macos") fn context_free(context: u64) = "alcDestroyContext"
+    @target(os: "macos") fn source_new(count: i32, mut source: u32) = "alGenSources"
+    @target(os: "macos") fn buffer_new(count: i32, mut buffer: u32) = "alGenBuffers"
+    @target(os: "macos") fn buffer_fill(buffer: u32, format: i32, @ptr samples: [u64], bytes: i32, rate: i32) = "alBufferData"
+    @target(os: "macos") fn source_queue(source: u32, count: i32, mut buffer: u32) = "alSourceQueueBuffers"
+    @target(os: "macos") fn source_unqueue(source: u32, count: i32, mut buffer: u32) = "alSourceUnqueueBuffers"
+    @target(os: "macos") fn source_get(source: u32, what: i32, mut value: i32) = "alGetSourcei"
+    @target(os: "macos") fn source_play(source: u32) = "alSourcePlay"
+    @target(os: "macos") fn source_stop(source: u32) = "alSourceStop"
+    @target(os: "macos") fn error() -> i32 = "alGetError"
+    @target(os: "macos") fn nap(us: i32) -> i32 = "usleep"
 }
 
 priv fn sample_bits(x: f32) -> u64 {
@@ -41,7 +75,8 @@ fn pack_pcm(samples: [f32], mut packed: Vec<u64>) {
     }
 }
 
-fn speak(desk: std.sync.Mutex<Desk>, level: std.sync.Atomic<u32>, stop: std.sync.Atomic<bool>) -> bool needs { Win } {
+fn speak_windows(desk: std.sync.Mutex<Desk>, level: std.sync.Atomic<u32>, stop: std.sync.Atomic<bool>) -> bool needs { Win } {
+    if !(std.os.target() is .Windows) { return false }
     let event = Win.event_new(0, 0, 0, 0)
     if event == 0 { return false }
     defer { let _ = Win.handle_close(event) }
@@ -93,4 +128,83 @@ fn speak(desk: std.sync.Mutex<Desk>, level: std.sync.Atomic<u32>, stop: std.sync
     let _ = Win.wave_reset(out)
     for b in 0..BLOCKS { let _ = Win.wave_unprepare(out, memory + b * stride, size) }
     ok
+}
+
+fn speak_linux(desk: std.sync.Mutex<Desk>, level: std.sync.Atomic<u32>, stop: std.sync.Atomic<bool>) -> bool needs { Alsa } {
+    if !(std.os.target() is .Linux) { return false }
+    let pcm: u64 = 0
+    if Alsa.pcm_open(mut pcm, b"default\0", 0, 0) < 0 { return false }
+    defer { let _ = Alsa.pcm_close(pcm) }
+    if Alsa.pcm_setup(pcm, ALSA_S16, ALSA_INTERLEAVED, 2, 48000, 1, ALSA_LATENCY_US) < 0 { return false }
+    let singer = Singer.new()
+    let samples = Vec.filled<f32>(BLOCK_FRAMES * 2, 0.0)
+    let packed = Vec.filled<u64>(BLOCK_FRAMES / 2, 0)
+    let ok = true
+    while ok && !stop.load(.Acquire) {
+        let now = desk.with { mut d => d }
+        let peak = singer.render(now, mut samples)
+        level.store((peak * 1000.0).to_u32(), .Relaxed)
+        pack_pcm(samples, mut packed)
+        let wrote = Alsa.pcm_write(pcm, packed, BLOCK_FRAMES)
+        if wrote < 0 && Alsa.pcm_recover(pcm, wrote.to_i32(), 1) < 0 { ok = false }
+    }
+    let _ = Alsa.pcm_drop(pcm)
+    ok
+}
+
+fn speak_mac(desk: std.sync.Mutex<Desk>, level: std.sync.Atomic<u32>, stop: std.sync.Atomic<bool>) -> bool needs { OpenAl } {
+    if !(std.os.target() is .MacOs) { return false }
+    let device = OpenAl.device_open(0)
+    if device == 0 { return false }
+    defer { let _ = OpenAl.device_close(device) }
+    let context = OpenAl.context_new(device, 0)
+    if context == 0 { return false }
+    defer { OpenAl.context_free(context) }
+    let _ = OpenAl.context_use(context)
+    defer { let _ = OpenAl.context_use(0) }
+    let source: u32 = 0
+    OpenAl.source_new(1, mut source)
+    let singer = Singer.new()
+    let samples = Vec.filled<f32>(BLOCK_FRAMES * 2, 0.0)
+    let packed = Vec.filled<u64>(BLOCK_FRAMES / 2, 0)
+    let bytes = (BLOCK_FRAMES * 4).to_i32()
+    for _ in 0..BLOCKS {
+        let buffer: u32 = 0
+        OpenAl.buffer_new(1, mut buffer)
+        OpenAl.buffer_fill(buffer, AL_STEREO16, packed, bytes, 48000)
+        OpenAl.source_queue(source, 1, mut buffer)
+    }
+    OpenAl.source_play(source)
+    let ok = OpenAl.error() == 0
+    while ok && !stop.load(.Acquire) {
+        let done: i32 = 0
+        OpenAl.source_get(source, AL_PROCESSED, mut done)
+        if done == 0 {
+            let _ = OpenAl.nap(1000)
+            continue
+        }
+        let buffer: u32 = 0
+        OpenAl.source_unqueue(source, 1, mut buffer)
+        let now = desk.with { mut d => d }
+        let peak = singer.render(now, mut samples)
+        level.store((peak * 1000.0).to_u32(), .Relaxed)
+        pack_pcm(samples, mut packed)
+        OpenAl.buffer_fill(buffer, AL_STEREO16, packed, bytes, 48000)
+        OpenAl.source_queue(source, 1, mut buffer)
+        let state: i32 = 0
+        OpenAl.source_get(source, AL_STATE, mut state)
+        if state != AL_PLAYING { OpenAl.source_play(source) }
+        ok = OpenAl.error() == 0
+    }
+    OpenAl.source_stop(source)
+    ok
+}
+
+fn speak(desk: std.sync.Mutex<Desk>, level: std.sync.Atomic<u32>, stop: std.sync.Atomic<bool>) -> bool needs { Win, Alsa, OpenAl } {
+    match std.os.target() {
+        .Windows => speak_windows(desk, level, stop)
+        .Linux => speak_linux(desk, level, stop)
+        .MacOs => speak_mac(desk, level, stop)
+        .Wasm => false
+    }
 }

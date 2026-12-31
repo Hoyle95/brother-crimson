@@ -1,0 +1,155 @@
+name: Build
+on:
+  push:
+    branches: [main, platforms]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  BLOOD: 0.0.28
+  WGPU: v29.0.1.1
+  BLOOD_CPU: generic
+jobs:
+  linux:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install tools
+        run: |
+          curl -fsSL https://apt.llvm.org/llvm.sh -o "$RUNNER_TEMP/llvm.sh"
+          sudo bash "$RUNNER_TEMP/llvm.sh" 20
+          sudo apt-get install -qy lld-20 libwayland-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libasound2-dev libasound2-plugins mesa-vulkan-drivers pulseaudio pulseaudio-utils xvfb xdotool imagemagick patchelf fonts-dejavu-core python3-pil python3-numpy
+      - name: Install wgpu-native
+        run: |
+          curl -fsSL "https://github.com/gfx-rs/wgpu-native/releases/download/$WGPU/wgpu-linux-x86_64-release.zip" -o "$RUNNER_TEMP/wgpu.zip"
+          unzip -q "$RUNNER_TEMP/wgpu.zip" -d "$RUNNER_TEMP/wgpu"
+          sudo mkdir -p /usr/local/include/webgpu
+          sudo cp "$RUNNER_TEMP"/wgpu/include/webgpu/*.h /usr/local/include/webgpu/
+          sudo cp "$RUNNER_TEMP"/wgpu/lib/libwgpu_native.so /usr/local/lib/
+          sudo ldconfig
+      - name: Install Blood
+        run: |
+          cd "$RUNNER_TEMP"
+          base="https://github.com/anomalyco/blood/releases/download/v$BLOOD"
+          curl -fsSLO "$base/blood-$BLOOD-linux-x86_64.tar.gz"
+          curl -fsSLO "$base/SHA256SUMS.txt"
+          grep "  blood-$BLOOD-linux-x86_64.tar.gz\$" SHA256SUMS.txt | sha256sum -c -
+          mkdir blood && tar -xzf "blood-$BLOOD-linux-x86_64.tar.gz" -C blood
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+          printf '#!/bin/sh\nexec clang-20 -DUI_LINUX_HAS_WGPU=1 "$@"\n' > clang && chmod +x clang
+          echo "BLOOD_CC=$RUNNER_TEMP/clang" >> "$GITHUB_ENV"
+          echo /usr/lib/llvm-20/bin >> "$GITHUB_PATH"
+      - name: Start a pretend sound card
+        run: |
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=out rate=48000
+          pactl set-default-sink out
+          printf 'pcm.!default { type pulse }\nctl.!default { type pulse }\n' > ~/.asoundrc
+      - name: Test
+        run: blood test
+      - name: Pictures
+        run: |
+          mkdir pictures
+          blood run brother_crimson.preview.main -- pictures
+          python3 tools/pictures.py pictures
+      - name: Pack
+        run: |
+          mkdir brother-crimson
+          blood build -o brother-crimson/brother-crimson
+          cp /usr/local/lib/libwgpu_native.so icon.png LICENSE brother-crimson/
+          { cat "$RUNNER_TEMP/blood/THIRD-PARTY-NOTICES.md"; printf '\n## Blood\n\n'; cat "$RUNNER_TEMP/blood/LICENSE"; printf '\n## wgpu-native\n\n'; cat "$RUNNER_TEMP"/wgpu/LICENSE* || curl -fsSL "https://raw.githubusercontent.com/gfx-rs/wgpu-native/$WGPU/LICENSE.MIT"; } > brother-crimson/THIRD-PARTY-NOTICES.txt
+          patchelf --set-rpath '$ORIGIN' brother-crimson/brother-crimson
+          sudo rm /usr/local/lib/libwgpu_native.so && sudo ldconfig
+          ldd brother-crimson/brother-crimson | tee linked.txt
+          ! grep "not found" linked.txt
+          tar czf Brother-Crimson-Linux.tar.gz brother-crimson
+      - name: Play a note in the real app
+        run: |
+          export DISPLAY=:7
+          Xvfb :7 -screen 0 1280x900x24 & sleep 2
+          ./brother-crimson/brother-crimson & app=$!
+          sleep 5
+          window=$(xdotool search --name "Brother Crimson" | tail -1)
+          xdotool windowfocus "$window"
+          timeout 6 parec -d out.monitor --file-format=wav --rate=48000 heard.wav & sleep 1
+          xdotool keydown h; sleep 3
+          import -window root pictures/linux-window.png
+          xdotool keyup h; wait %3 || true
+          kill -0 $app
+          xdotool windowclose "$window" || true
+          sleep 2; kill $app 2>/dev/null || true
+          python3 tools/listen.py heard.wav 220
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: linux
+          path: |
+            Brother-Crimson-Linux.tar.gz
+            pictures
+            heard.wav
+  mac:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Blood
+        run: |
+          cd "$RUNNER_TEMP"
+          base="https://github.com/anomalyco/blood/releases/download/v$BLOOD"
+          curl -fsSLO "$base/blood-$BLOOD-macos-arm64.tar.gz"
+          curl -fsSLO "$base/SHA256SUMS.txt"
+          grep "  blood-$BLOOD-macos-arm64.tar.gz\$" SHA256SUMS.txt | shasum -a 256 -c -
+          mkdir blood && tar -xzf "blood-$BLOOD-macos-arm64.tar.gz" -C blood
+          echo "$RUNNER_TEMP/blood" >> "$GITHUB_PATH"
+          python3 -m venv py && py/bin/pip -q install pillow
+          clang --version | head -1
+          system_profiler SPAudioDataType
+      - name: Test
+        run: blood test
+      - name: Pictures
+        if: always()
+        run: |
+          mkdir pictures
+          blood run brother_crimson.preview.main -- pictures
+          "$RUNNER_TEMP/py/bin/python" tools/pictures.py pictures
+      - name: Pack
+        if: always()
+        run: |
+          app="Brother Crimson.app/Contents"
+          mkdir -p "$app/MacOS" "$app/Resources"
+          blood build -o "$app/MacOS/brother-crimson"
+          cp icon.icns LICENSE "$app/Resources/"
+          { cat "$RUNNER_TEMP/blood/THIRD-PARTY-NOTICES.md"; printf '\n## Blood\n\n'; cat "$RUNNER_TEMP/blood/LICENSE"; } > "$app/Resources/THIRD-PARTY-NOTICES.txt"
+          version=$(sed -n 's/.*version: "\(.*\)".*/\1/p' package.blood)
+          minimum=$(vtool -show-build "$app/MacOS/brother-crimson" | awk '/minos/ {print $2}')
+          echo "needs macOS $minimum"
+          plutil -create xml1 "$app/Info.plist"
+          plutil -insert CFBundleName -string "Brother Crimson" "$app/Info.plist"
+          plutil -insert CFBundleIdentifier -string "io.github.hoyle95.brother-crimson" "$app/Info.plist"
+          plutil -insert CFBundleExecutable -string brother-crimson "$app/Info.plist"
+          plutil -insert CFBundleIconFile -string icon "$app/Info.plist"
+          plutil -insert CFBundlePackageType -string APPL "$app/Info.plist"
+          plutil -insert CFBundleShortVersionString -string "$version" "$app/Info.plist"
+          plutil -insert CFBundleVersion -string "$version" "$app/Info.plist"
+          plutil -insert LSMinimumSystemVersion -string "$minimum" "$app/Info.plist"
+          plutil -insert NSHighResolutionCapable -bool true "$app/Info.plist"
+          codesign --force --deep -s - "Brother Crimson.app"
+          codesign --verify --strict "Brother Crimson.app"
+          otool -L "$app/MacOS/brother-crimson"
+          ditto -c -k --keepParent "Brother Crimson.app" Brother-Crimson-Mac.zip
+      - name: Open the real app
+        if: always()
+        run: |
+          open "Brother Crimson.app"
+          sleep 6
+          pgrep -lf "MacOS/brother-crimson"
+          screencapture -x pictures/mac-window.png || true
+          pkill -f "MacOS/brother-crimson"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: mac
+          path: |
+            Brother-Crimson-Mac.zip
+            pictures

@@ -68,7 +68,7 @@ test "samples pack as left then right" {
 }
 
 test "the sound card takes audio" {
-    provide { std.tasks.PoolTasks, Win } {
+    provide { std.tasks.PoolTasks, Win, Alsa, OpenAl } {
         let desk = std.sync.Mutex.new(Desk { volume: 0.0, gate: true })
         let level = std.sync.Atomic.new<u32>(0)
         let stop = std.sync.Atomic.new<bool>(false)
