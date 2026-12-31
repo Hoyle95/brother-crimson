@@ -5,6 +5,7 @@ priv const PAD_H: f32 = 390.0
 priv const STAGE_W: f32 = 520.0
 priv const PIANO_W: f32 = 836.0
 priv const PIANO_H: f32 = 96.0
+priv const WOBBLE: f32 = 6.0
 priv const WHITE_KEYS: u64 = 15
 priv const LOW_NOTE: i32 = 41
 priv const PAD_LOW: f32 = 41.0
@@ -19,7 +20,7 @@ pub enum Msg {
     Frame
     KeyDown { ch: u8 }
     KeyUp { ch: u8 }
-    AllOff
+    KeysOff
     Pad { x: f32, y: f32, down: bool }
     Piano { note: i32 }
     PianoUp
@@ -93,6 +94,7 @@ priv fn set_knob(mut d: Desk, k: Knob, v: f32) {
 }
 
 fn App.update(mut s: App, msg: Msg, loudness: f32) {
+    let was_singing = s.current_note() is .Some(_)
     match msg {
         .Frame => {
             let p = s.pose
@@ -114,11 +116,7 @@ fn App.update(mut s: App, msg: Msg, loudness: f32) {
             if key_offset(ch) is .Some(k) { s.held.push(Held { ch, note: 48 + k + s.octave * 12 }) }
         }
         .KeyUp { ch } => s.held.retain({ h => h.ch != ch })
-        .AllOff => {
-            s.held.clear()
-            s.piano = .None
-            s.pad = false
-        }
+        .KeysOff => s.held.clear()
         .Pad { x, y, down } => {
             s.pad = down
             s.desk.vowel = audio.clamp_f32(x, 0.0, 1.0)
@@ -128,6 +126,7 @@ fn App.update(mut s: App, msg: Msg, loudness: f32) {
         .PianoUp => s.piano = .None
         .Turn { knob, value, done: _ } => set_knob(mut s.desk, knob, audio.clamp_f32(value, 0.0, 1.0))
     }
+    if !was_singing && s.current_note() is .Some(_) { s.desk.strikes = s.desk.strikes.wrapping_add(1) }
     s.settle()
 }
 
@@ -258,7 +257,10 @@ fn draw(s: App, mut v: ui.View<Msg>) {
         v.canvas("piano", ui.Size { w: PIANO_W, h: PIANO_H }) { mut c, _t => draw_piano(mut c, s) }
         v.on_drag { ev =>
             if ev.kind is .Start | .Move {
-                .Some(.Piano { note: piano_note((ev.x - ev.rect.x) / ev.rect.w, (ev.y - ev.rect.y) / ev.rect.h) })
+                let still = (ev.x - ev.start_x).abs() < WOBBLE && (ev.y - ev.start_y).abs() < WOBBLE
+                let x = if still { ev.start_x } else { ev.x }
+                let y = if still { ev.start_y } else { ev.y }
+                .Some(.Piano { note: piano_note((x - ev.rect.x) / ev.rect.w, (y - ev.rect.y) / ev.rect.h) })
             } else {
                 .Some(.PianoUp)
             }
@@ -269,7 +271,7 @@ fn draw(s: App, mut v: ui.View<Msg>) {
         match ev.kind {
             .Text { text } => if text.len() == 1 { .Send(.KeyDown { ch: lower(text.byte(0).to_u32()) }) } else { .Pass }
             .KeyUp { key: .Char { ch } } => .Send(.KeyUp { ch: lower(ch) })
-            .Blur => .Send(.AllOff)
+            .Blur => .Send(.KeysOff)
             _ => .Pass
         }
     }

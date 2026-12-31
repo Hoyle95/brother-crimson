@@ -2,13 +2,16 @@ namespace brother_crimson
 
 pub const RATE: f32 = 48000.0
 priv const CONTROL_FRAMES: u64 = 32
+priv const DIP_FRAMES: u64 = 240
+priv const SHORTEST_NOTE: u64 = 3360
 
 @derive(Copy)
 pub struct Desk {
     pub gate: bool = false
+    pub strikes: u32 = 0
     pub note: f32 = 48.0
     pub vowel: f32 = 0.5
-    pub glide: f32 = 0.4
+    pub glide: f32 = 0.3
     pub vibrato: f32 = 0.45
     pub echo: f32 = 0.35
     pub temple: f32 = 0.4
@@ -26,6 +29,10 @@ pub struct Singer {
     priv note: f32 = 48.0
     priv vowel: f32 = 0.5
     priv env: f32 = 0.0
+    priv strikes: u32 = 0
+    priv dip: u64 = 0
+    priv hold: u64 = 0
+    priv fresh: bool = false
     priv tilt: f32 = 0.0
     priv vib_phase: f32 = 0.0
     priv vib_bloom: f32 = 0.0
@@ -82,7 +89,8 @@ pub fn Singer.render(mut s: Singer, d: Desk, mut out: [f32]) -> f32 {
     let frames = out.len() / 2
     let glide_c = 1.0 - audio.fast_exp(-1.0 / ((0.004 + 0.32 * d.glide * d.glide) * RATE))
     let vowel_c: f32 = 0.02
-    let attack: f32 = 0.0009
+    let attack: f32 = 0.004
+    let duck: f32 = 0.015
     let release: f32 = 0.00018
     let scale = 1.24 - 0.48 * audio.clamp_f32(d.size, 0.0, 1.0)
     let peak: f32 = 0.0
@@ -90,15 +98,30 @@ pub fn Singer.render(mut s: Singer, d: Desk, mut out: [f32]) -> f32 {
         s.note = d.note
         s.vib_bloom = 0.0
     }
+    if d.strikes != s.strikes {
+        s.strikes = d.strikes
+        s.dip = if s.env > 0.02 { DIP_FRAMES } else { 0 }
+        s.hold = SHORTEST_NOTE
+        s.fresh = true
+    }
     for i in 0..frames {
         if i % CONTROL_FRAMES == 0 {
             s.vowel += (d.vowel - s.vowel) * vowel_c * 4.0
             s.tract.set_formants(low_shape(s.vowel, scale))
             s.ring.set_formants(high_shape(s.vowel, scale))
         }
-        s.note += (d.note - s.note) * glide_c
-        let target: f32 = if d.gate { 1.0 } else { 0.0 }
-        s.env += (target - s.env) * (if d.gate { attack } else { release })
+        let ducking = s.dip > 0
+        if ducking { s.dip -= 1 }
+        if s.fresh && !ducking {
+            s.note = d.note
+            s.vib_bloom = 0.0
+            s.fresh = false
+        }
+        if !ducking { s.note += (d.note - s.note) * glide_c }
+        let open = !ducking && (d.gate || s.hold > 0)
+        if s.hold > 0 { s.hold -= 1 }
+        let target: f32 = if open { 1.0 } else { 0.0 }
+        s.env += (target - s.env) * (if ducking { duck } else if open { attack } else { release })
         s.volume += (d.volume - s.volume) * 0.002
         s.vib_bloom += ((if d.gate { d.vibrato } else { 0.0 }) - s.vib_bloom) * 0.00006
         s.vib_phase = audio.wrap01(s.vib_phase + 5.3 / RATE)

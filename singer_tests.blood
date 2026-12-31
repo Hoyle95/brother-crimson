@@ -53,3 +53,54 @@ test "stays in range with everything turned up" {
     assert loudest <= 1.0
     assert loudest > 0.2
 }
+
+priv fn window_power(xs: Vec<f32>, start: u64, frames: u64, hz: f32) -> f32 {
+    let re: f32 = 0.0
+    let im: f32 = 0.0
+    let phase: f32 = 0.0
+    for i in start..start + frames {
+        re += xs[i * 2] * audio.fast_sin01(phase)
+        im += xs[i * 2] * audio.fast_sin01(audio.wrap01(phase + 0.25))
+        phase = audio.wrap01(phase + hz / RATE)
+    }
+    re * re + im * im
+}
+
+priv fn second_note(strikes: u32) -> Vec<f32> {
+    let s = Singer.new()
+    let first = dry(45.0, 0.5)
+    first.strikes = 1
+    first.glide = 0.6
+    let out = Vec.filled<f32>(48000, 0.0)
+    let _ = s.render(first, mut out)
+    let gap = first
+    gap.gate = false
+    let rest = Vec.filled<f32>(4800, 0.0)
+    let _ = s.render(gap, mut rest)
+    let next = first
+    next.note = 57.0
+    next.strikes = strikes
+    let after = Vec.filled<f32>(9600, 0.0)
+    let _ = s.render(next, mut after)
+    after
+}
+
+test "a new press starts on its own note without a slide" {
+    let pressed = second_note(2)
+    let slid = second_note(1)
+    assert window_power(pressed, 720, 2400, 220.0) > window_power(slid, 720, 2400, 220.0) * 4.0
+}
+
+test "a new press does not click" {
+    let xs = second_note(2)
+    for i in 1..4800u64 { assert (xs[i * 2] - xs[i * 2 - 2]).abs() < 0.25 }
+}
+
+test "the quickest tap is still heard" {
+    let d = dry(57.0, 0.5)
+    d.gate = false
+    d.strikes = 1
+    let loudest: f32 = 0.0
+    for x in sing(d, 4800) { loudest = std.num.max<f32>(loudest, x.abs()) }
+    assert loudest > 0.1
+}

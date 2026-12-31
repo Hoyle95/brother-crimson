@@ -1,6 +1,6 @@
 Package {
     name: "brother_crimson"
-    version: "0.1.0"
+    version: "0.1.1"
     entry: "brother_crimson.main"
     windows: Windows {
         icon: "icon.ico"

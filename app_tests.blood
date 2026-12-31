@@ -89,3 +89,56 @@ test "notes have their usual names" {
     assert note_name(57.4) == "A3"
     assert note_name(41.6) == "F#2"
 }
+
+test "separate presses strike and overlapping presses glide" {
+    let s = App {}
+    s.update(.KeyDown { ch: 'a' }, 0.0)
+    assert s.desk.strikes == 1
+    s.update(.KeyDown { ch: 'd' }, 0.0)
+    assert s.desk.strikes == 1
+    s.update(.KeyUp { ch: 'a' }, 0.0)
+    s.update(.KeyUp { ch: 'd' }, 0.0)
+    s.update(.KeyDown { ch: 'd' }, 0.0)
+    assert s.desk.strikes == 2
+}
+
+priv fn cuts_out(x: f32, y: f32) -> bool {
+    let r = Rig {}
+    let w = ui.Scene.open<Msg>(256, 880.0, 690.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}, rig_draw)
+    w.input_with(mut r, .Down { x, y }, rig_draw, rig_on)
+    w.input_with(mut r, .Up { x, y }, rig_draw, rig_on)
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}, rig_draw)
+    assert w.focused() == root_id()
+    r.notes.clear()
+    w.input_with(mut r, .Down { x, y }, rig_draw, rig_on)
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}, rig_draw)
+    w.input_with(mut r, .Move { x: x + 2.0, y }, rig_draw, rig_on)
+    let sang = r.app.desk.gate
+    for on in r.notes { if !on { sang = false } }
+    w.input_with(mut r, .Up { x: x + 2.0, y }, rig_draw, rig_on)
+    assert !r.app.desk.gate
+    !sang
+}
+
+test "a held piano key keeps singing when the keyboard loses focus" {
+    assert !cuts_out(50.0, 600.0)
+}
+
+test "a held pad keeps singing when the keyboard loses focus" {
+    assert !cuts_out(700.0, 200.0)
+}
+
+test "a small wobble does not change the piano key" {
+    let r = Rig {}
+    let w = ui.Scene.open<Msg>(256, 880.0, 690.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}, rig_draw)
+    w.input_with(mut r, .Down { x: 96.0, y: 560.0 }, rig_draw, rig_on)
+    assert r.app.desk.note == 43.0
+    w.input_with(mut r, .Move { x: 92.0, y: 560.0 }, rig_draw, rig_on)
+    assert r.app.desk.note == 43.0
+    w.input_with(mut r, .Move { x: 78.0, y: 560.0 }, rig_draw, rig_on)
+    assert r.app.desk.note == 42.0
+}
