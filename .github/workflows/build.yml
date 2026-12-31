@@ -19,7 +19,7 @@ jobs:
         run: |
           curl -fsSL https://apt.llvm.org/llvm.sh -o "$RUNNER_TEMP/llvm.sh"
           sudo bash "$RUNNER_TEMP/llvm.sh" 20
-          sudo apt-get install -qy lld-20 libwayland-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libasound2-dev libasound2-plugins mesa-vulkan-drivers pulseaudio pulseaudio-utils xvfb xdotool imagemagick patchelf fonts-dejavu-core python3-pil python3-numpy
+          sudo apt-get install -qy lld-20 libwayland-dev libfreetype-dev libharfbuzz-dev libfontconfig-dev libxkbcommon-dev libxcb1-dev libxcb-randr0-dev libasound2-dev libasound2-plugins mesa-vulkan-drivers pulseaudio pulseaudio-utils xvfb openbox wmctrl xdotool imagemagick patchelf fonts-dejavu-core python3-pil python3-numpy
       - name: Install wgpu-native
         run: |
           curl -fsSL "https://github.com/gfx-rs/wgpu-native/releases/download/$WGPU/wgpu-linux-x86_64-release.zip" -o "$RUNNER_TEMP/wgpu.zip"
@@ -68,17 +68,22 @@ jobs:
         run: |
           export DISPLAY=:7
           Xvfb :7 -screen 0 1280x900x24 & sleep 2
+          openbox & sleep 1
           ./brother-crimson/brother-crimson & app=$!
           sleep 5
           window=$(xdotool search --name "Brother Crimson" | tail -1)
-          xdotool windowfocus "$window"
-          timeout 6 parec -d out.monitor --file-format=wav --rate=48000 heard.wav & sleep 1
+          xdotool windowactivate --sync "$window"
+          timeout 6 parec -d out.monitor --file-format=wav --rate=48000 heard.wav & ears=$!
+          sleep 1
           xdotool keydown h; sleep 3
           import -window root pictures/linux-window.png
-          xdotool keyup h; wait %3 || true
+          xdotool keyup h; wait $ears || true
+          xdotool windowsize --sync "$window" 1100 800
+          sleep 1; import -window root pictures/linux-large.png
           kill -0 $app
-          xdotool windowclose "$window" || true
-          sleep 2; kill $app 2>/dev/null || true
+          wmctrl -i -c "$window"
+          timeout 10 tail --pid=$app -f /dev/null
+          wait $app; echo "closed cleanly, code $?"
           python3 tools/listen.py heard.wav 220
       - uses: actions/upload-artifact@v4
         if: always()
@@ -144,8 +149,14 @@ jobs:
           open "Brother Crimson.app"
           sleep 6
           pgrep -lf "MacOS/brother-crimson"
-          screencapture -x pictures/mac-window.png || true
-          pkill -f "MacOS/brother-crimson"
+          osascript -e 'tell application "System Events" to key down "h"' & sleep 3
+          screencapture -x pictures/mac-window.png
+          osascript -e 'tell application "System Events" to key up "h"'
+          osascript -e 'quit app "Brother Crimson"' &
+          for i in $(seq 10); do pgrep -f "MacOS/brother-crimson" >/dev/null || break; sleep 1; done
+          ! pgrep -f "MacOS/brother-crimson"
+          ls ~/Library/Logs/DiagnosticReports | grep -i brother && exit 1
+          echo "closed cleanly"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
