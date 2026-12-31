@@ -6,11 +6,14 @@ priv const STAGE_W: f32 = 520.0
 priv const PIANO_W: f32 = 836.0
 priv const PIANO_H: f32 = 96.0
 priv const WOBBLE: f32 = 6.0
+priv const BLACK_TALL: f32 = 0.6
 priv const WHITE_KEYS: u64 = 15
 priv const LOW_NOTE: i32 = 41
 priv const PAD_LOW: f32 = 41.0
 priv const PAD_SPAN: f32 = 24.0
 priv const KEY_ROW: str = "awsedftgyhujkolp"
+priv const HOW_TO_PLAY: str = "Drag the pad to make him sing, or play A to P on your keyboard. Z and X change octave. 1 to 5 change the vowel."
+priv const NO_SOUND: str = "He can't find anywhere to play sound. Connect speakers or headphones and he'll start by himself."
 
 @derive(Copy, Eq)
 pub enum Knob { Glide, Vibrato, Echo, Temple, Size, Volume }
@@ -28,22 +31,23 @@ pub enum Msg {
 }
 
 @derive(Copy)
-pub struct Held { ch: u8, note: i32 }
+pub struct Held { pub ch: u8, pub note: i32 }
 
 pub struct App {
-    desk: Desk = Desk {}
-    held: Vec<Held> = []
-    octave: i32 = 0
-    piano: Option<i32> = .None
-    pad: bool = false
-    pad_note: f32 = 53.0
-    ready: bool = false
-    pose: Pose = Pose {}
+    pub desk: Desk = Desk {}
+    pub held: Vec<Held> = []
+    pub octave: i32 = 0
+    pub piano: Option<i32> = .None
+    pub pad: bool = false
+    pub pad_note: f32 = 53.0
+    pub ready: bool = false
+    pub silent: bool = false
+    pub pose: Pose = Pose {}
 }
 
 priv fn root_id() -> ui.Id { ui.key("root") }
 
-fn key_offset(ch: u8) -> Option<i32> {
+priv fn key_offset(ch: u8) -> Option<i32> {
     for i in 0..KEY_ROW.len() {
         if KEY_ROW.byte(i) == ch { return .Some(i.to_i32()) }
     }
@@ -55,7 +59,7 @@ priv fn lower(ch: u32) -> u8 {
     if c < 128 { c.to_u8() } else { 0 }
 }
 
-fn App.current_note(s: App) -> Option<f32> {
+pub fn App.current_note(s: App) -> Option<f32> {
     if s.pad { return .Some(s.pad_note) }
     if s.piano is .Some(n) { return .Some(n.to_f32()) }
     if s.held.len() > 0 { return .Some(s.held[s.held.len() - 1].note.to_f32()) }
@@ -71,7 +75,7 @@ priv fn App.settle(mut s: App) {
     }
 }
 
-fn knob_value(d: Desk, k: Knob) -> f32 {
+priv fn knob_value(d: Desk, k: Knob) -> f32 {
     match k {
         .Glide => d.glide
         .Vibrato => d.vibrato
@@ -93,7 +97,7 @@ priv fn set_knob(mut d: Desk, k: Knob, v: f32) {
     }
 }
 
-fn App.update(mut s: App, msg: Msg, loudness: f32) {
+pub fn App.update(mut s: App, msg: Msg, loudness: f32) {
     let was_singing = s.current_note() is .Some(_)
     match msg {
         .Frame => {
@@ -137,18 +141,18 @@ priv fn white_note(i: u64) -> i32 {
 
 priv fn has_black(i: u64) -> bool { i + 1 < WHITE_KEYS && white_note(i + 1) - white_note(i) == 2 }
 
-fn piano_note(x: f32, y: f32) -> i32 {
+priv fn piano_note(x: f32, y: f32) -> i32 {
     let at = audio.clamp_f32(x, 0.0, 0.9999) * WHITE_KEYS.to_f32()
     let i = at.to_u64()
     let part = at - i.to_f32()
-    if y < 0.6 {
+    if y < BLACK_TALL {
         if part > 0.7 && has_black(i) { return white_note(i) + 1 }
         if part < 0.3 && i > 0 && has_black(i - 1) { return white_note(i) - 1 }
     }
     white_note(i)
 }
 
-fn note_name(note: f32) -> str {
+priv fn note_name(note: f32) -> str {
     let names: [str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
     let n = std.num.max<i32>(std.f32.round(note).to_i32(), 0).to_u64()
     "${names[n % 12]}${n / 12 - 1}"
@@ -189,8 +193,8 @@ priv fn draw_piano(mut c: ui.canvas.Ctx, s: App) {
             let x = (i.to_f32() + 1.0) * step
             let color = if white_note(i) + 1 == lit { ink(INK_BLOOD, 1.0) } else { ink(0x34161C, 1.0) }
             let wide = step * 0.58
-            c.line(pt(x, 0.0), pt(x, h * 0.6), ui.canvas.StrokeStyle { width: wide, ink: ink(INK_NIGHT, 1.0) })
-            c.line(pt(x, 0.0), pt(x, h * 0.6 - 9.0), ui.canvas.StrokeStyle { width: wide - 8.0, ink: color })
+            c.line(pt(x, 0.0), pt(x, h * BLACK_TALL), ui.canvas.StrokeStyle { width: wide, ink: ink(INK_NIGHT, 1.0) })
+            c.line(pt(x, 0.0), pt(x, h * BLACK_TALL - 9.0), ui.canvas.StrokeStyle { width: wide - 8.0, ink: color })
         }
     }
 }
@@ -212,7 +216,7 @@ priv fn slider(mut v: ui.View<Msg>, d: Desk, k: Knob, name: str) {
     }
 }
 
-fn draw(s: App, mut v: ui.View<Msg>) {
+pub fn draw(s: App, mut v: ui.View<Msg>) {
     let page = v.style(ui.Style { bg: .Some(ink(INK_NIGHT, 1.0)), pad: ui.Insets.all(22.0) })
     let panel = v.style(ui.Style { bg: .Some(ink(INK_PANEL, 1.0)), radius: 16.0, clip_children: true })
     let letter = v.style(ui.Style { color: .Some(ink(INK_BONE, 0.7)), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
@@ -265,7 +269,7 @@ fn draw(s: App, mut v: ui.View<Msg>) {
                 .Some(.PianoUp)
             }
         }
-        v.text("hint", "Drag the pad to make him sing, or play A to P on your keyboard. Z and X change octave. 1 to 5 change the vowel.", hint)
+        v.text("hint", if s.silent { NO_SOUND } else { HOW_TO_PLAY }, hint)
     }
     v.on_input_masked(ui.InputMask.keys().with(.Text).with(.Blur)) { move ev =>
         match ev.kind {
@@ -286,7 +290,7 @@ priv fn wants_focus(m: Msg) -> bool {
     }
 }
 
-fn show(desk: std.sync.Mutex<Desk>, level: std.sync.Atomic<u32>) -> u8 needs { ui.WindowHost } {
+priv fn show(b: Booth) -> u8 needs { ui.WindowHost } {
     let r = ui.app.Runner.open<ui.app.Main, Msg>()
     defer r.close()
     let s = App {}
@@ -302,9 +306,10 @@ fn show(desk: std.sync.Mutex<Desk>, level: std.sync.Atomic<u32>) -> u8 needs { u
         { mut s, move msg, mut cmds =>
             if !s.ready || wants_focus(msg) { cmds.focus(root_id()) }
             s.ready = true
-            s.update(msg, level.load(.Relaxed).to_f32() / 1000.0)
+            s.silent = b.silent.load(.Relaxed)
+            s.update(msg, b.level.load(.Relaxed).to_f32() / 1000.0)
             let now = s.desk
-            desk.with { mut d => d = now }
+            b.desk.with { mut d => d = now }
         },
     ) {}
     0
@@ -312,17 +317,15 @@ fn show(desk: std.sync.Mutex<Desk>, level: std.sync.Atomic<u32>) -> u8 needs { u
 
 pub fn main() -> u8 {
     provide { ui.WindowHost, std.tasks.PoolTasks, Win, Alsa, OpenAl } {
-        let desk = std.sync.Mutex.new(Desk {})
-        let level = std.sync.Atomic.new<u32>(0)
-        let stop = std.sync.Atomic.new<bool>(false)
+        let booth = Booth.new(Desk {})
         let code: u8 = scope {
-            let voice = fork { speak(desk, level, stop) }
-            let code = show(desk, level)
-            stop.store(true, .Release)
-            let spoke = std.tasks.Task.join_ok(move voice)
-            if spoke { code } else { 3 }
+            let voice = fork { keep_speaking(booth) }
+            let code = show(booth)
+            booth.stop.store(true, .Release)
+            std.tasks.Task.join_ok(move voice)
+            code
         }
-        let _ = std.sync.Mutex.into_inner(move desk)
+        Booth.close(move booth)
         code
     }
 }

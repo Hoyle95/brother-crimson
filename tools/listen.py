@@ -14,7 +14,7 @@ part = sound[start:start + rate]
 power = np.abs(np.fft.rfft(part * np.hanning(len(part)))) ** 2
 hz = np.fft.rfftfreq(len(part), 1 / rate)
 near = lambda f: power[(hz > f - 6) & (hz < f + 6)].sum()
-quiet = np.abs(part).reshape(-1, len(part) // 200)[:, :].max(axis=1).min() if len(part) % 200 == 0 else -1
+quiet = np.abs(part).reshape(-1, len(part) // 200).max(axis=1).min() if len(part) % 200 == 0 else -1
 print(f"peak {np.abs(part).max():.2f}, share at {want} Hz and its overtones {sum(near(want * n) for n in range(1, 30)) / power.sum():.2f}, quietest 5 ms {quiet:.3f}")
 if near(want) + near(want * 2) < near(want * 1.06) + near(want * 2.12):
     sys.exit("wrong note")

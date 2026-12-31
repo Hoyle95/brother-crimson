@@ -9,6 +9,7 @@ priv const DONE: u64 = 1
 priv const BLOCKS: u64 = 4
 priv const BLOCK_FRAMES: u64 = 384
 priv const HEADER_BYTES: u64 = 48
+priv const STUCK_WAITS: u64 = 40
 priv const ALSA_S16: i32 = 2
 priv const ALSA_INTERLEAVED: i32 = 3
 priv const ALSA_LATENCY_US: u32 = 40000
@@ -57,7 +58,49 @@ shareable extern service OpenAl {
     @target(os: "macos") fn source_play(source: u32) = "alSourcePlay"
     @target(os: "macos") fn source_stop(source: u32) = "alSourceStop"
     @target(os: "macos") fn error() -> i32 = "alGetError"
-    @target(os: "macos") fn nap(us: i32) -> i32 = "usleep"
+}
+
+pub struct Booth {
+    pub desk: std.sync.Mutex<Desk>
+    pub level: std.sync.Atomic<u32>
+    pub silent: std.sync.Atomic<bool>
+    pub stop: std.sync.Atomic<bool>
+}
+
+pub fn Booth.new(desk: Desk) -> Booth {
+    Booth {
+        desk: std.sync.Mutex.new(desk)
+        level: std.sync.Atomic.new<u32>(0)
+        silent: std.sync.Atomic.new<bool>(false)
+        stop: std.sync.Atomic.new<bool>(false)
+    }
+}
+
+pub fn Booth.close(move b: Booth) {
+    let Booth { desk, .. } = move b
+    let _ = std.sync.Mutex.into_inner(move desk)
+}
+
+priv struct Throat {
+    singer: Singer
+    samples: Vec<f32>
+    packed: Vec<u64>
+}
+
+priv fn new_throat() -> Throat {
+    Throat {
+        singer: Singer.new()
+        samples: Vec.filled<f32>(BLOCK_FRAMES * 2, 0.0)
+        packed: Vec.filled<u64>(BLOCK_FRAMES / 2, 0)
+    }
+}
+
+priv fn sing_block(mut t: Throat, b: Booth) {
+    let now = b.desk.with { mut d => d }
+    let peak = t.singer.render(now, mut t.samples)
+    b.level.store((peak * 1000.0).to_u32(), .Relaxed)
+    b.silent.store(false, .Relaxed)
+    pack_pcm(t.samples, mut t.packed)
 }
 
 priv fn sample_bits(x: f32) -> u64 {
@@ -65,7 +108,7 @@ priv fn sample_bits(x: f32) -> u64 {
     (v.to_u32() & 65535).to_u64()
 }
 
-fn pack_pcm(samples: [f32], mut packed: Vec<u64>) {
+priv fn pack_pcm(samples: [f32], mut packed: Vec<u64>) {
     for i in 0..packed.len() {
         let at = i * 4
         packed[i] = sample_bits(samples[at])
@@ -75,7 +118,11 @@ fn pack_pcm(samples: [f32], mut packed: Vec<u64>) {
     }
 }
 
-fn speak_windows(desk: std.sync.Mutex<Desk>, level: std.sync.Atomic<u32>, stop: std.sync.Atomic<bool>) -> bool needs { Win } {
+priv fn nap(ms: i64) needs { std.tasks.Tasks } {
+    let _ = try std.tasks.sleep(std.time.millis(ms))
+}
+
+priv fn speak_windows(b: Booth) -> bool needs { Win } {
     if !(std.os.target() is .Windows) { return false }
     let event = Win.event_new(0, 0, 0, 0)
     if event == 0 { return false }
@@ -91,21 +138,20 @@ fn speak_windows(desk: std.sync.Mutex<Desk>, level: std.sync.Atomic<u32>, stop: 
     if memory == 0 { return false }
     defer { let _ = Win.memory_free(memory, 0, RELEASE) }
 
-    let singer = Singer.new()
-    let samples = Vec.filled<f32>(BLOCK_FRAMES * 2, 0.0)
-    let packed = Vec.filled<u64>(BLOCK_FRAMES / 2, 0)
+    let throat = new_throat()
     let size = HEADER_BYTES.to_u32()
     let queued: u64 = 0
     let ok = true
-    for b in 0..BLOCKS {
-        let at = memory + b * stride
+    for i in 0..BLOCKS {
+        let at = memory + i * stride
         let header: [u64; 6] = [at + HEADER_BYTES, pcm_bytes, 0, 0, 0, 0]
         let _ = Win.copy_in(at, header, HEADER_BYTES)
         if Win.wave_prepare(out, at, size) != 0 { ok = false }
     }
     let next: u64 = 0
+    let waits: u64 = 0
     let flags: [u64; 1] = [0]
-    while ok && !stop.load(.Acquire) {
+    while ok && !b.stop.load(.Acquire) {
         let at = memory + next * stride
         let free = queued < BLOCKS
         if !free {
@@ -113,46 +159,41 @@ fn speak_windows(desk: std.sync.Mutex<Desk>, level: std.sync.Atomic<u32>, stop: 
             free = (flags[0] & DONE) != 0
         }
         if !free {
+            waits += 1
+            if waits > STUCK_WAITS { ok = false }
             let _ = Win.event_wait(event, 50)
             continue
         }
-        let now = desk.with { mut d => d }
-        let peak = singer.render(now, mut samples)
-        level.store((peak * 1000.0).to_u32(), .Relaxed)
-        pack_pcm(samples, mut packed)
-        let _ = Win.copy_in(at + HEADER_BYTES, packed, pcm_bytes)
+        sing_block(mut throat, b)
+        waits = 0
+        let _ = Win.copy_in(at + HEADER_BYTES, throat.packed, pcm_bytes)
         if Win.wave_write(out, at, size) != 0 { ok = false }
         if queued < BLOCKS { queued += 1 }
         next = (next + 1) % BLOCKS
     }
     let _ = Win.wave_reset(out)
-    for b in 0..BLOCKS { let _ = Win.wave_unprepare(out, memory + b * stride, size) }
+    for i in 0..BLOCKS { let _ = Win.wave_unprepare(out, memory + i * stride, size) }
     ok
 }
 
-fn speak_linux(desk: std.sync.Mutex<Desk>, level: std.sync.Atomic<u32>, stop: std.sync.Atomic<bool>) -> bool needs { Alsa } {
+priv fn speak_linux(b: Booth) -> bool needs { Alsa } {
     if !(std.os.target() is .Linux) { return false }
     let pcm: u64 = 0
     if Alsa.pcm_open(mut pcm, b"default\0", 0, 0) < 0 { return false }
     defer { let _ = Alsa.pcm_close(pcm) }
     if Alsa.pcm_setup(pcm, ALSA_S16, ALSA_INTERLEAVED, 2, 48000, 1, ALSA_LATENCY_US) < 0 { return false }
-    let singer = Singer.new()
-    let samples = Vec.filled<f32>(BLOCK_FRAMES * 2, 0.0)
-    let packed = Vec.filled<u64>(BLOCK_FRAMES / 2, 0)
+    let throat = new_throat()
     let ok = true
-    while ok && !stop.load(.Acquire) {
-        let now = desk.with { mut d => d }
-        let peak = singer.render(now, mut samples)
-        level.store((peak * 1000.0).to_u32(), .Relaxed)
-        pack_pcm(samples, mut packed)
-        let wrote = Alsa.pcm_write(pcm, packed, BLOCK_FRAMES)
+    while ok && !b.stop.load(.Acquire) {
+        sing_block(mut throat, b)
+        let wrote = Alsa.pcm_write(pcm, throat.packed, BLOCK_FRAMES)
         if wrote < 0 && Alsa.pcm_recover(pcm, wrote.to_i32(), 1) < 0 { ok = false }
     }
     let _ = Alsa.pcm_drop(pcm)
     ok
 }
 
-fn speak_mac(desk: std.sync.Mutex<Desk>, level: std.sync.Atomic<u32>, stop: std.sync.Atomic<bool>) -> bool needs { OpenAl } {
+priv fn speak_mac(b: Booth) -> bool needs { OpenAl, std.tasks.Tasks } {
     if !(std.os.target() is .MacOs) { return false }
     let device = OpenAl.device_open(0)
     if device == 0 { return false }
@@ -164,32 +205,27 @@ fn speak_mac(desk: std.sync.Mutex<Desk>, level: std.sync.Atomic<u32>, stop: std.
     defer { let _ = OpenAl.context_use(0) }
     let source: u32 = 0
     OpenAl.source_new(1, mut source)
-    let singer = Singer.new()
-    let samples = Vec.filled<f32>(BLOCK_FRAMES * 2, 0.0)
-    let packed = Vec.filled<u64>(BLOCK_FRAMES / 2, 0)
+    let throat = new_throat()
     let bytes = (BLOCK_FRAMES * 4).to_i32()
     for _ in 0..BLOCKS {
         let buffer: u32 = 0
         OpenAl.buffer_new(1, mut buffer)
-        OpenAl.buffer_fill(buffer, AL_STEREO16, packed, bytes, 48000)
+        OpenAl.buffer_fill(buffer, AL_STEREO16, throat.packed, bytes, 48000)
         OpenAl.source_queue(source, 1, mut buffer)
     }
     OpenAl.source_play(source)
     let ok = OpenAl.error() == 0
-    while ok && !stop.load(.Acquire) {
+    while ok && !b.stop.load(.Acquire) {
         let done: i32 = 0
         OpenAl.source_get(source, AL_PROCESSED, mut done)
         if done == 0 {
-            let _ = OpenAl.nap(1000)
+            nap(1)
             continue
         }
         let buffer: u32 = 0
         OpenAl.source_unqueue(source, 1, mut buffer)
-        let now = desk.with { mut d => d }
-        let peak = singer.render(now, mut samples)
-        level.store((peak * 1000.0).to_u32(), .Relaxed)
-        pack_pcm(samples, mut packed)
-        OpenAl.buffer_fill(buffer, AL_STEREO16, packed, bytes, 48000)
+        sing_block(mut throat, b)
+        OpenAl.buffer_fill(buffer, AL_STEREO16, throat.packed, bytes, 48000)
         OpenAl.source_queue(source, 1, mut buffer)
         let state: i32 = 0
         OpenAl.source_get(source, AL_STATE, mut state)
@@ -200,11 +236,21 @@ fn speak_mac(desk: std.sync.Mutex<Desk>, level: std.sync.Atomic<u32>, stop: std.
     ok
 }
 
-fn speak(desk: std.sync.Mutex<Desk>, level: std.sync.Atomic<u32>, stop: std.sync.Atomic<bool>) -> bool needs { Win, Alsa, OpenAl } {
+priv fn speak(b: Booth) -> bool needs { Win, Alsa, OpenAl, std.tasks.Tasks } {
     match std.os.target() {
-        .Windows => speak_windows(desk, level, stop)
-        .Linux => speak_linux(desk, level, stop)
-        .MacOs => speak_mac(desk, level, stop)
+        .Windows => speak_windows(b)
+        .Linux => speak_linux(b)
+        .MacOs => speak_mac(b)
         .Wasm => false
+    }
+}
+
+priv fn keep_speaking(b: Booth) needs { Win, Alsa, OpenAl, std.tasks.Tasks } {
+    while !b.stop.load(.Acquire) {
+        if !speak(b) {
+            b.level.store(0, .Relaxed)
+            b.silent.store(true, .Relaxed)
+            nap(250)
+        }
     }
 }

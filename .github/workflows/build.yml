@@ -81,10 +81,20 @@ jobs:
           xdotool windowsize --sync "$window" 1100 800
           sleep 1; import -window root pictures/linux-large.png
           kill -0 $app
+          pulseaudio --kill; sleep 3
+          import -window root pictures/linux-no-sound.png
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=out rate=48000
+          pactl set-default-sink out
+          sleep 2
+          timeout 5 parec -d out.monitor --file-format=wav --rate=48000 heard-again.wav & ears=$!
+          sleep 1; xdotool keydown h; sleep 3; xdotool keyup h; wait $ears || true
+          kill -0 $app
           wmctrl -i -c "$window"
           timeout 10 tail --pid=$app -f /dev/null
           wait $app; echo "closed cleanly, code $?"
           python3 tools/listen.py heard.wav 220
+          python3 tools/listen.py heard-again.wav 220
       - uses: actions/upload-artifact@v4
         if: always()
         with:

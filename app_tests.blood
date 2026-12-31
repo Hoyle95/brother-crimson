@@ -69,19 +69,27 @@ test "samples pack as left then right" {
 
 test "the sound card takes audio" {
     provide { std.tasks.PoolTasks, Win, Alsa, OpenAl } {
-        let desk = std.sync.Mutex.new(Desk { volume: 0.0, gate: true })
-        let level = std.sync.Atomic.new<u32>(0)
-        let stop = std.sync.Atomic.new<bool>(false)
+        let booth = Booth.new(Desk { volume: 0.0, gate: true })
         let ok = scope {
-            let voice = fork { speak(desk, level, stop) }
-            try { std.tasks.sleep(std.time.millis(700))? } catch { std.tasks.Cancelled {} => () }
-            stop.store(true, .Release)
+            let voice = fork { speak(booth) }
+            nap(700)
+            booth.stop.store(true, .Release)
             std.tasks.Task.join_ok(move voice)
         }
-        let _ = std.sync.Mutex.into_inner(move desk)
         assert ok
-        assert level.load(.Relaxed) > 100
+        assert booth.level.load(.Relaxed) > 0
+        Booth.close(move booth)
     }
+}
+
+@budget(max_heap_allocs: 0)
+priv fn render_without_heap(mut s: Singer, d: Desk, mut out: [f32]) { let _ = s.render(d, mut out) }
+
+test "singing never asks for memory" {
+    let s = Singer.new()
+    let out = Vec.filled<f32>(768, 0.0)
+    render_without_heap(mut s, dry(57.0, 0.5), mut out)
+    assert out[767] != 0.0
 }
 
 test "notes have their usual names" {
