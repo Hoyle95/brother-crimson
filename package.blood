@@ -1,0 +1,18 @@
+Package {
+    name: "brother_crimson"
+    version: "0.1.0"
+    entry: "brother_crimson.main"
+    windows: Windows {
+        product: "Brother Crimson"
+        description: "A singing monk synthesiser"
+    }
+    ffi: Ffi {
+        symbols: ["waveOut*", "CreateEventW", "WaitForSingleObject", "CloseHandle", "VirtualAlloc", "VirtualFree", "memcpy", "memmove"]
+        windows: Link { libs: ["winmm"], ld_flags: ["-Wl,/SUBSYSTEM:WINDOWS"] }
+    }
+    deps: [
+        Dep { name: "audio", source: .Blood }
+        Dep { name: "ui", source: .Blood, allow_ffi: true, allow_callbacks: ["blood_ui_live_relayout_cb"] }
+        Dep { name: "ui.app", source: .Blood, allow_ffi: true }
+    ]
+}

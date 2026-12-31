@@ -1,0 +1,122 @@
+namespace brother_crimson
+
+pub const RATE: f32 = 48000.0
+priv const CONTROL_FRAMES: u64 = 32
+
+@derive(Copy)
+pub struct Desk {
+    pub gate: bool = false
+    pub note: f32 = 48.0
+    pub vowel: f32 = 0.5
+    pub glide: f32 = 0.4
+    pub vibrato: f32 = 0.45
+    pub echo: f32 = 0.35
+    pub temple: f32 = 0.4
+    pub size: f32 = 0.5
+    pub volume: f32 = 0.7
+}
+
+pub struct Singer {
+    priv saw: audio.PolyBlepOsc
+    priv pulse: audio.PolyBlepOsc
+    priv tract: audio.FormantFilter
+    priv ring: audio.FormantFilter
+    priv echo: audio.PingPongDelay
+    priv temple: audio.HouseholderFdnReverb
+    priv note: f32 = 48.0
+    priv vowel: f32 = 0.5
+    priv env: f32 = 0.0
+    priv tilt: f32 = 0.0
+    priv vib_phase: f32 = 0.0
+    priv vib_bloom: f32 = 0.0
+    priv volume: f32 = 0.0
+    priv rng: u64 = 0xB100Du64
+}
+
+pub fn Singer.new() -> Singer {
+    Singer {
+        saw: audio.PolyBlepOsc.new(0.0)
+        pulse: audio.PolyBlepOsc.new(0.0)
+        tract: audio.FormantFilter.from_shape(low_shape(0.5, 1.0))
+        ring: audio.FormantFilter.from_shape(high_shape(0.5, 1.0))
+        echo: audio.PingPongDelay.new(375.0, 0.42)
+        temple: audio.HouseholderFdnReverb.new(3.2, 24.0, 0.45)
+    }
+}
+
+priv fn vowel_at(i: u64) -> audio.Vowel {
+    match i {
+        0 => .U
+        1 => .O
+        2 => .A
+        3 => .E
+        _ => .I
+    }
+}
+
+priv fn mouth_shape(vowel: f32) -> audio.FormantShape5 {
+    let at = audio.clamp_f32(vowel, 0.0, 1.0) * 4.0
+    let i = std.num.min<u64>(at.to_u64(), 3)
+    audio.satb_morph(.Tenor, vowel_at(i), vowel_at(i + 1), at - i.to_f32())
+}
+
+priv fn low_shape(vowel: f32, scale: f32) -> audio.FormantShape {
+    let s = mouth_shape(vowel)
+    audio.FormantShape {
+        freqs: [s.freqs[0] * scale, s.freqs[1] * scale, s.freqs[2] * scale]
+        bws: [s.bws[0], s.bws[1], s.bws[2]]
+        gains: [s.gains[0], s.gains[1], s.gains[2]]
+    }
+}
+
+priv fn high_shape(vowel: f32, scale: f32) -> audio.FormantShape {
+    let s = mouth_shape(vowel)
+    audio.FormantShape {
+        freqs: [s.freqs[4] * scale, s.freqs[3] * scale, 5200.0]
+        bws: [s.bws[4], s.bws[3], 300.0]
+        gains: [s.gains[4], s.gains[3], 0.03]
+    }
+}
+
+pub fn Singer.render(mut s: Singer, d: Desk, mut out: [f32]) -> f32 {
+    let frames = out.len() / 2
+    let glide_c = 1.0 - audio.fast_exp(-1.0 / ((0.004 + 0.32 * d.glide * d.glide) * RATE))
+    let vowel_c: f32 = 0.02
+    let attack: f32 = 0.0009
+    let release: f32 = 0.00018
+    let scale = 1.24 - 0.48 * audio.clamp_f32(d.size, 0.0, 1.0)
+    let peak: f32 = 0.0
+    if d.gate && s.env < 0.002 {
+        s.note = d.note
+        s.vib_bloom = 0.0
+    }
+    for i in 0..frames {
+        if i % CONTROL_FRAMES == 0 {
+            s.vowel += (d.vowel - s.vowel) * vowel_c * 4.0
+            s.tract.set_formants(low_shape(s.vowel, scale))
+            s.ring.set_formants(high_shape(s.vowel, scale))
+        }
+        s.note += (d.note - s.note) * glide_c
+        let target: f32 = if d.gate { 1.0 } else { 0.0 }
+        s.env += (target - s.env) * (if d.gate { attack } else { release })
+        s.volume += (d.volume - s.volume) * 0.002
+        s.vib_bloom += ((if d.gate { d.vibrato } else { 0.0 }) - s.vib_bloom) * 0.00006
+        s.vib_phase = audio.wrap01(s.vib_phase + 5.3 / RATE)
+        let wobble = audio.fast_sin01(s.vib_phase) * s.vib_bloom
+        let hz = audio.midi_to_hz(s.note + wobble * 0.75)
+        let puff = 0.55 + 0.45 * audio.fast_sin01(s.saw.phase)
+        let breath = audio.rng_bipolar(mut s.rng) * 0.05 * puff
+        let throat = 0.66 * s.saw.step(.Saw, hz, 0.5) + 0.3 * s.pulse.step(.Pulse, hz, 0.28) + breath
+        s.tilt = audio.denorm_guard(s.tilt + 0.28 * (throat - s.tilt))
+        let push = s.tilt * s.env * (1.0 + 0.1 * wobble)
+        let voice = audio.tanh7((s.tract.step(push) + s.ring.step(push)) * 2.6)
+        let (el, er) = s.echo.step(voice * d.echo * 0.8, voice * d.echo * 0.8)
+        let (tl, tr) = s.temple.step((voice + el * 0.5) * d.temple * 0.7, (voice + er * 0.5) * d.temple * 0.7, false)
+        let l = audio.tanh7((voice * 0.8 + el + tl) * s.volume * 1.7)
+        let r = audio.tanh7((voice * 0.8 + er + tr) * s.volume * 1.7)
+        out[i * 2] = l
+        out[i * 2 + 1] = r
+        peak = std.num.max<f32>(peak, voice.abs())
+    }
+    peak
+}

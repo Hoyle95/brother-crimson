@@ -1,0 +1,55 @@
+namespace brother_crimson
+
+priv fn sing(d: Desk, frames: u64) -> Vec<f32> {
+    let s = Singer.new()
+    let out = Vec.filled<f32>(frames * 2, 0.0)
+    let _ = s.render(d, mut out)
+    out
+}
+
+priv fn dry(note: f32, vowel: f32) -> Desk {
+    Desk { gate: true, note, vowel, vibrato: 0.0, echo: 0.0, temple: 0.0 }
+}
+
+priv fn power_at(xs: Vec<f32>, hz: f32) -> f32 {
+    let re: f32 = 0.0
+    let im: f32 = 0.0
+    let phase: f32 = 0.0
+    for i in 24000..48000u64 {
+        re += xs[i * 2] * audio.fast_sin01(phase)
+        im += xs[i * 2] * audio.fast_sin01(audio.wrap01(phase + 0.25))
+        phase = audio.wrap01(phase + hz / RATE)
+    }
+    re * re + im * im
+}
+
+test "silent until a note is held" {
+    for x in sing(Desk {}, 4800) { assert x.abs() < 0.0001 }
+}
+
+test "sings the note it is given" {
+    let xs = sing(dry(57.0, 0.5), 48000)
+    let there = power_at(xs, 220.0)
+    assert there > 1000.0
+    assert there > power_at(xs, 247.0) * 100.0
+    assert there > power_at(xs, 196.0) * 100.0
+}
+
+test "the vowel moves the second formant" {
+    let ooh = sing(dry(45.0, 0.0), 48000)
+    let eee = sing(dry(45.0, 1.0), 48000)
+    let low_ooh = power_at(ooh, 660.0) / power_at(ooh, 1870.0)
+    let low_eee = power_at(eee, 660.0) / power_at(eee, 1870.0)
+    assert low_ooh > low_eee * 10.0
+}
+
+test "stays in range with everything turned up" {
+    let d = Desk { gate: true, note: 60.0, glide: 1.0, vibrato: 1.0, echo: 1.0, temple: 1.0, size: 1.0, volume: 1.0 }
+    let loudest: f32 = 0.0
+    for x in sing(d, 96000) {
+        assert x.is_finite()
+        loudest = std.num.max<f32>(loudest, x.abs())
+    }
+    assert loudest <= 1.0
+    assert loudest > 0.2
+}

@@ -1,0 +1,96 @@
+namespace brother_crimson
+
+priv const DEFAULT_DEVICE: u32 = 4294967295
+priv const WAKE_BY_EVENT: u32 = 327680
+priv const COMMIT_RESERVE: u32 = 12288
+priv const RELEASE: u32 = 32768
+priv const READ_WRITE: u32 = 4
+priv const DONE: u64 = 1
+priv const BLOCKS: u64 = 4
+priv const BLOCK_FRAMES: u64 = 384
+priv const HEADER_BYTES: u64 = 48
+
+shareable extern service Win {
+    fn wave_open(mut out: u64, device: u32, @ptr format: [u64], event: u64, instance: u64, flags: u32) -> u32 = "waveOutOpen"
+    fn wave_prepare(out: u64, header: u64, size: u32) -> u32 = "waveOutPrepareHeader"
+    fn wave_unprepare(out: u64, header: u64, size: u32) -> u32 = "waveOutUnprepareHeader"
+    fn wave_write(out: u64, header: u64, size: u32) -> u32 = "waveOutWrite"
+    fn wave_reset(out: u64) -> u32 = "waveOutReset"
+    fn wave_close(out: u64) -> u32 = "waveOutClose"
+    fn event_new(security: u64, manual: i32, signalled: i32, name: u64) -> u64 = "CreateEventW"
+    fn event_wait(event: u64, ms: u32) -> u32 = "WaitForSingleObject"
+    fn handle_close(handle: u64) -> i32 = "CloseHandle"
+    fn memory_new(at: u64, size: u64, kind: u32, access: u32) -> u64 = "VirtualAlloc"
+    fn memory_free(at: u64, size: u64, kind: u32) -> i32 = "VirtualFree"
+    fn copy_in(to: u64, @ptr from: [u64], bytes: u64) -> u64 = "memcpy"
+    fn copy_out(@ptr mut to: [u64], from: u64, bytes: u64) -> u64 = "memmove"
+}
+
+priv fn sample_bits(x: f32) -> u64 {
+    let v = (audio.clamp_f32(x, -1.0, 1.0) * 32767.0).to_i32()
+    (v.to_u32() & 65535).to_u64()
+}
+
+fn pack_pcm(samples: [f32], mut packed: Vec<u64>) {
+    for i in 0..packed.len() {
+        let at = i * 4
+        packed[i] = sample_bits(samples[at])
+            | (sample_bits(samples[at + 1]) << 16)
+            | (sample_bits(samples[at + 2]) << 32)
+            | (sample_bits(samples[at + 3]) << 48)
+    }
+}
+
+fn speak(desk: std.sync.Mutex<Desk>, level: std.sync.Atomic<u32>, stop: std.sync.Atomic<bool>) -> bool needs { Win } {
+    let event = Win.event_new(0, 0, 0, 0)
+    if event == 0 { return false }
+    defer { let _ = Win.handle_close(event) }
+    let rate: u64 = 48000
+    let format: [u64; 3] = [1 | (2 << 16) | (rate << 32), (rate * 4) | (4 << 32) | (16 << 48), 0]
+    let out: u64 = 0
+    if Win.wave_open(mut out, DEFAULT_DEVICE, format, event, 0, WAKE_BY_EVENT) != 0 { return false }
+    defer { let _ = Win.wave_close(out) }
+    let pcm_bytes = BLOCK_FRAMES * 4
+    let stride = pcm_bytes + HEADER_BYTES
+    let memory = Win.memory_new(0, stride * BLOCKS, COMMIT_RESERVE, READ_WRITE)
+    if memory == 0 { return false }
+    defer { let _ = Win.memory_free(memory, 0, RELEASE) }
+
+    let singer = Singer.new()
+    let samples = Vec.filled<f32>(BLOCK_FRAMES * 2, 0.0)
+    let packed = Vec.filled<u64>(BLOCK_FRAMES / 2, 0)
+    let size = HEADER_BYTES.to_u32()
+    let queued: u64 = 0
+    let ok = true
+    for b in 0..BLOCKS {
+        let at = memory + b * stride
+        let header: [u64; 6] = [at + HEADER_BYTES, pcm_bytes, 0, 0, 0, 0]
+        let _ = Win.copy_in(at, header, HEADER_BYTES)
+        if Win.wave_prepare(out, at, size) != 0 { ok = false }
+    }
+    let next: u64 = 0
+    let flags: [u64; 1] = [0]
+    while ok && !stop.load(.Acquire) {
+        let at = memory + next * stride
+        let free = queued < BLOCKS
+        if !free {
+            let _ = Win.copy_out(mut flags, at + 24, 8)
+            free = (flags[0] & DONE) != 0
+        }
+        if !free {
+            let _ = Win.event_wait(event, 50)
+            continue
+        }
+        let now = desk.with { mut d => d }
+        let peak = singer.render(now, mut samples)
+        level.store((peak * 1000.0).to_u32(), .Relaxed)
+        pack_pcm(samples, mut packed)
+        let _ = Win.copy_in(at + HEADER_BYTES, packed, pcm_bytes)
+        if Win.wave_write(out, at, size) != 0 { ok = false }
+        if queued < BLOCKS { queued += 1 }
+        next = (next + 1) % BLOCKS
+    }
+    let _ = Win.wave_reset(out)
+    for b in 0..BLOCKS { let _ = Win.wave_unprepare(out, memory + b * stride, size) }
+    ok
+}

@@ -1,0 +1,85 @@
+namespace brother_crimson
+
+priv struct Rig { app: App = App {}, notes: Vec<bool> = [] }
+
+priv fn rig_draw(r: Rig, mut v: ui.View<Msg>) { draw(r.app, mut v) }
+
+priv fn rig_on(mut r: Rig, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> {
+    if !r.app.ready || wants_focus(msg) { cmds.focus(root_id()) }
+    r.app.ready = true
+    r.app.update(msg, 0.5)
+    r.notes.push(r.app.desk.gate)
+    move cmds
+}
+
+test "every drawing fits and the layout is clean" {
+    let r = Rig {}
+    let w = ui.Scene.open<Msg>(256, 880.0, 680.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}, rig_draw)
+    for id in ["top", "knobs", "piano", "hint"] {
+        assert w.rect_of(root_id().child(id)) is .Some(b) && b.y + b.h <= 680.0 && b.x + b.w <= 880.0
+    }
+    assert w.slab.v.decl.canvases.len() == 9
+    for rec in w.slab.v.decl.canvases { assert rec.dropped == 0 }
+}
+
+test "holding the pad sings and letting go stops" {
+    let r = Rig {}
+    let w = ui.Scene.open<Msg>(256, 880.0, 680.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}, rig_draw)
+    w.input_with(mut r, .Down { x: 860.0 - 40.0, y: 60.0 }, rig_draw, rig_on)
+    assert r.app.desk.gate
+    assert r.app.desk.vowel > 0.8
+    let high = r.app.desk.note
+    w.input_with(mut r, .Move { x: 600.0, y: 380.0 }, rig_draw, rig_on)
+    assert r.app.desk.gate
+    assert r.app.desk.vowel < 0.2
+    assert r.app.desk.note < high - 12.0
+    w.input_with(mut r, .Up { x: 600.0, y: 380.0 }, rig_draw, rig_on)
+    assert !r.app.desk.gate
+}
+
+test "the last key held wins and releasing falls back" {
+    let s = App {}
+    s.update(.KeyDown { ch: 'a' }, 0.0)
+    assert s.desk.note == 48.0
+    s.update(.KeyDown { ch: 'd' }, 0.0)
+    s.update(.KeyDown { ch: 'd' }, 0.0)
+    assert s.desk.note == 52.0
+    s.update(.KeyUp { ch: 'd' }, 0.0)
+    assert s.desk.note == 48.0 && s.desk.gate
+    s.update(.KeyUp { ch: 'a' }, 0.0)
+    assert !s.desk.gate
+}
+
+test "piano keys map to notes" {
+    assert piano_note(0.0, 0.9) == 41
+    assert piano_note(0.065, 0.1) == 42
+    assert piano_note(0.065, 0.9) == 41
+    assert piano_note(1.0, 0.9) == 65
+}
+
+test "samples pack as left then right" {
+    let packed: Vec<u64> = [0]
+    pack_pcm([1.0, -1.0, 0.0, 0.5], mut packed)
+    assert packed[0] == 32767 | (32769 << 16) | (16383 << 48)
+}
+
+test "the sound card takes audio" {
+    provide { std.tasks.PoolTasks, Win } {
+        let desk = std.sync.Mutex.new(Desk { volume: 0.0, gate: true })
+        let level = std.sync.Atomic.new<u32>(0)
+        let stop = std.sync.Atomic.new<bool>(false)
+        let ok = scope {
+            let voice = fork { speak(desk, level, stop) }
+            try { std.tasks.sleep(std.time.millis(700))? } catch { std.tasks.Cancelled {} => () }
+            stop.store(true, .Release)
+            std.tasks.Task.join_ok(move voice)
+        }
+        let _ = std.sync.Mutex.into_inner(move desk)
+        assert ok
+        assert level.load(.Relaxed) > 100
+    }
+}

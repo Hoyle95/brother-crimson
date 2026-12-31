@@ -1,0 +1,131 @@
+namespace brother_crimson
+
+@derive(Copy)
+pub struct Pose {
+    pub vowel: f32 = 0.5
+    pub open: f32 = 0.0
+    pub singing: f32 = 0.0
+    pub lift: f32 = 0.0
+    pub seconds: f32 = 0.0
+}
+
+priv const INK_NIGHT: u32 = 0x12060A
+priv const INK_PANEL: u32 = 0x1F0B10
+priv const INK_ROBE: u32 = 0x8E1224
+priv const INK_ROBE_DARK: u32 = 0x5C0A18
+priv const INK_ROBE_LIGHT: u32 = 0xB51C31
+priv const INK_HOOD: u32 = 0x2A070D
+priv const INK_BLOOD: u32 = 0xE0263C
+priv const INK_BONE: u32 = 0xF2DFCF
+priv const INK_SKIN: u32 = 0xD9A98A
+priv const INK_SKIN_DARK: u32 = 0xA87258
+priv const INK_LINE: u32 = 0x3A1512
+priv const INK_GOLD: u32 = 0xD8A24A
+
+fn ink(rgb: u32, a: f32) -> ui.Color { ui.Color.from_rgb(rgb, a) }
+
+fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt { x, y } }
+
+fn wave(turns: f32) -> f32 { audio.fast_sin01(audio.wrap01(turns)) }
+
+fn limb(mut c: ui.canvas.Ctx, x0: f32, y0: f32, x1: f32, y1: f32, width: f32, color: ui.Color) {
+    let end = if x0 == x1 && y0 == y1 { x1 + 0.1 } else { x1 }
+    c.line(pt(x0, y0), pt(end, y1), ui.canvas.StrokeStyle { width, ink: color, caps: ui.CAP_ROUND })
+}
+
+fn bend(mut c: ui.canvas.Ctx, a: ui.canvas.Pt, m: ui.canvas.Pt, b: ui.canvas.Pt, width: f32, color: ui.Color) {
+    c.quad_bezier(a, m, b, ui.canvas.StrokeStyle { width, ink: color, caps: ui.CAP_ROUND })
+}
+
+priv fn drop_shape(mut c: ui.canvas.Ctx, x: f32, y: f32, size: f32, color: ui.Color) {
+    limb(mut c, x, y, x, y, size, color)
+    limb(mut c, x, y - size * 0.45, x, y - size * 0.45, size * 0.6, color)
+    limb(mut c, x, y - size * 0.8, x, y - size * 0.95, size * 0.24, color)
+}
+
+fn mouth_size(vowel: f32) -> (f32, f32) {
+    let wide: [f32; 5] = [17.0, 25.0, 36.0, 48.0, 56.0]
+    let tall: [f32; 5] = [17.0, 33.0, 48.0, 27.0, 14.0]
+    let at = audio.clamp_f32(vowel, 0.0, 1.0) * 4.0
+    let i = std.num.min<u64>(at.to_u64(), 3)
+    let t = at - i.to_f32()
+    (wide[i] + (wide[i + 1] - wide[i]) * t, tall[i] + (tall[i + 1] - tall[i]) * t)
+}
+
+priv fn blob(mut c: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32, color: ui.Color) {
+    if w >= h {
+        let half = (w - h) * 0.5
+        limb(mut c, x - half, y, x + half, y, h, color)
+    } else {
+        let half = (h - w) * 0.5
+        limb(mut c, x, y - half, x, y + half, w, color)
+    }
+}
+
+pub fn draw_monk(mut c: ui.canvas.Ctx, p: Pose) {
+    let cx = c.bounds.w * 0.5
+    let floor = c.bounds.h
+    let sway = wave(p.seconds * 0.11) * 3.0
+    let breathe = wave(p.seconds * 0.23) * 2.0
+    let x = cx + sway
+    let y = floor * 0.40 - p.lift * 12.0 - p.open * 5.0 + breathe
+    let glow = 0.12 + p.singing * 0.35
+
+    c.arc(pt(cx, floor * 0.40), 158.0, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: 2.0, ink: ink(INK_GOLD, 0.35 + p.singing * 0.4) })
+    c.arc(pt(cx, floor * 0.40), 149.0, 0.0, 6.2831853, ui.canvas.StrokeStyle { width: 6.0, ink: ink(INK_BLOOD, glow) })
+    for i in 0..12u64 {
+        let turn = i.to_f32() / 12.0 + p.seconds * 0.012
+        let r = 178.0 + p.open * 16.0 * (0.6 + 0.4 * wave(turn * 3.0 + p.seconds * 0.9))
+        let dx = wave(turn) * r
+        let dy = wave(turn + 0.25) * r
+        drop_shape(mut c, cx + dx, floor * 0.40 + dy, 9.0 + p.open * 4.0, ink(INK_BLOOD, 0.35 + p.singing * 0.55))
+    }
+
+    let base = floor + 40.0
+    limb(mut c, x - 40.0, y + 150.0, cx - 135.0, base, 120.0, ink(INK_ROBE_DARK, 1.0))
+    limb(mut c, x + 40.0, y + 150.0, cx + 135.0, base, 120.0, ink(INK_ROBE_DARK, 1.0))
+    limb(mut c, x, y + 150.0, cx, base, 190.0, ink(INK_ROBE, 1.0))
+    bend(mut c, pt(x - 62.0, y + 130.0), pt(cx - 70.0, y + 200.0), pt(cx - 92.0, base), 5.0, ink(INK_ROBE_DARK, 0.9))
+    bend(mut c, pt(x + 62.0, y + 130.0), pt(cx + 70.0, y + 200.0), pt(cx + 92.0, base), 5.0, ink(INK_ROBE_DARK, 0.9))
+
+    limb(mut c, x, y - 40.0, x, y + 42.0, 198.0, ink(INK_ROBE_DARK, 1.0))
+    limb(mut c, x, y - 38.0, x, y + 40.0, 186.0, ink(INK_ROBE_LIGHT, 1.0))
+    limb(mut c, x, y - 28.0, x, y + 40.0, 158.0, ink(INK_HOOD, 1.0))
+    drop_shape(mut c, x, y - 118.0, 13.0, ink(INK_GOLD, 1.0))
+
+    limb(mut c, x, y - 12.0, x, y + 36.0 + p.open * 8.0, 126.0, ink(INK_SKIN_DARK, 1.0))
+    limb(mut c, x, y - 15.0, x, y + 32.0 + p.open * 8.0, 122.0, ink(INK_SKIN, 1.0))
+
+    let brow = p.singing * 6.0 + p.lift * 5.0
+    let blink = p.singing < 0.25 && wave(p.seconds * 0.21) < 0.985
+    for side in 0..2u64 {
+        let s: f32 = if side == 0 { -1.0 } else { 1.0 }
+        let ex = x + s * 29.0
+        let ey = y - 14.0
+        bend(mut c, pt(ex - s * 14.0, ey - 20.0 - brow * 1.3), pt(ex, ey - 27.0 - brow), pt(ex + s * 15.0, ey - 17.0 - brow * 0.4), 5.0, ink(INK_LINE, 1.0))
+        if blink {
+            blob(mut c, ex, ey, 21.0, 15.0, ink(INK_BONE, 1.0))
+            limb(mut c, ex + sway * 0.6, ey + 1.0, ex + sway * 0.6, ey + 1.0, 9.0, ink(INK_LINE, 1.0))
+            bend(mut c, pt(ex - 12.0, ey - 4.0), pt(ex, ey - 12.0), pt(ex + 12.0, ey - 4.0), 5.0, ink(INK_SKIN_DARK, 1.0))
+        } else {
+            bend(mut c, pt(ex - 12.0, ey), pt(ex, ey + 10.0), pt(ex + 12.0, ey), 3.5, ink(INK_LINE, 1.0))
+        }
+        limb(mut c, x + s * 42.0, y + 18.0, x + s * 45.0, y + 18.0, 15.0, ink(INK_BLOOD, 0.10 + p.open * 0.25))
+    }
+    bend(mut c, pt(x + 2.0, y - 8.0), pt(x + 11.0, y + 12.0), pt(x - 3.0, y + 12.0), 3.5, ink(INK_SKIN_DARK, 1.0))
+
+    let (w, h) = mouth_size(p.vowel)
+    let mw = 26.0 + (w - 26.0) * p.singing
+    let mh = 3.0 + (h - 3.0) * p.singing * (0.35 + 0.65 * p.open)
+    let my = y + 42.0 + mh * 0.18
+    blob(mut c, x, my, mw + 8.0, mh + 7.0, ink(0x9A3B3B, 0.35 + 0.65 * p.singing))
+    blob(mut c, x, my, mw, mh, ink(0x2B0508, 1.0))
+    if mh > 15.0 { blob(mut c, x, my + mh * 0.27, mw * 0.55, mh * 0.30, ink(0xC2404A, 1.0)) }
+
+    let hx = cx + sway * 0.5
+    let hy = floor - 62.0
+    limb(mut c, cx - 118.0, floor - 8.0, hx - 24.0, hy + 24.0, 54.0, ink(INK_ROBE_LIGHT, 1.0))
+    limb(mut c, cx + 118.0, floor - 8.0, hx + 24.0, hy + 24.0, 54.0, ink(INK_ROBE_LIGHT, 1.0))
+    limb(mut c, hx - 8.0, hy + 26.0, hx - 4.0, hy - 26.0, 17.0, ink(INK_SKIN_DARK, 1.0))
+    limb(mut c, hx + 8.0, hy + 26.0, hx + 4.0, hy - 26.0, 17.0, ink(INK_SKIN, 1.0))
+}
