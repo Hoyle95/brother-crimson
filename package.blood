@@ -3,6 +3,7 @@ Package {
     version: "0.1.0"
     entry: "brother_crimson.main"
     windows: Windows {
+        icon: "icon.ico"
         product: "Brother Crimson"
         description: "A singing monk synthesiser"
     }

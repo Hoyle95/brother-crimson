@@ -149,6 +149,12 @@ fn piano_note(x: f32, y: f32) -> i32 {
     white_note(i)
 }
 
+fn note_name(note: f32) -> str {
+    let names: [str; 12] = ["C", "C#", "D", "D#", "E", "F", "F#", "G", "G#", "A", "A#", "B"]
+    let n = std.num.max<i32>(std.f32.round(note).to_i32(), 0).to_u64()
+    "${names[n % 12]}${n / 12 - 1}"
+}
+
 priv fn draw_pad(mut c: ui.canvas.Ctx, s: App) {
     let w = c.bounds.w
     let h = c.bounds.h
@@ -182,8 +188,10 @@ priv fn draw_piano(mut c: ui.canvas.Ctx, s: App) {
     for i in 0..WHITE_KEYS {
         if has_black(i) {
             let x = (i.to_f32() + 1.0) * step
-            let color = if white_note(i) + 1 == lit { ink(INK_BLOOD, 1.0) } else { ink(INK_NIGHT, 1.0) }
-            c.line(pt(x, 0.0), pt(x, h * 0.6), ui.canvas.StrokeStyle { width: step * 0.58, ink: color })
+            let color = if white_note(i) + 1 == lit { ink(INK_BLOOD, 1.0) } else { ink(0x34161C, 1.0) }
+            let wide = step * 0.58
+            c.line(pt(x, 0.0), pt(x, h * 0.6), ui.canvas.StrokeStyle { width: wide, ink: ink(INK_NIGHT, 1.0) })
+            c.line(pt(x, 0.0), pt(x, h * 0.6 - 9.0), ui.canvas.StrokeStyle { width: wide - 8.0, ink: color })
         }
     }
 }
@@ -192,7 +200,7 @@ priv fn slider(mut v: ui.View<Msg>, d: Desk, k: Knob, name: str) {
     let value = knob_value(d, k)
     let quiet = v.style(ui.Style { color: .Some(ink(INK_BONE, 0.75)), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
     v.col(name, ui.Box { w: .Fixed(126.0), gap: 6.0 }) { mut v =>
-        v.text("name", name, quiet)
+        v.row("label", ui.Box { w: .Fill, pad: ui.Insets.xy(6.0, 0.0) }) { mut v => v.text("name", name, quiet) }
         v.canvas("track", ui.Size { w: 126.0, h: 24.0 }) { mut c, _t =>
             let x = 9.0 + 108.0 * value
             limb(mut c, 9.0, 12.0, 117.0, 12.0, 6.0, ink(INK_BONE, 0.16))
@@ -210,13 +218,19 @@ fn draw(s: App, mut v: ui.View<Msg>) {
     let panel = v.style(ui.Style { bg: .Some(ink(INK_PANEL, 1.0)), radius: 16.0, clip_children: true })
     let letter = v.style(ui.Style { color: .Some(ink(INK_BONE, 0.7)), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
     let hint = v.style(ui.Style { color: .Some(ink(INK_BONE, 0.6)), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
-    v.col("root", ui.Box { style: page, w: .Fill, h: .Fill, gap: 16.0 }) { mut v =>
+    let big = v.style(ui.Style { color: .Some(ink(INK_BONE, 0.9)), font: ui.Font.sized(22.0, ui.FACE_REGULAR) })
+    v.col("root", ui.Box { style: page, w: .Fill, h: .Fill, gap: 16.0, align: .Center, justify: .Center }) { mut v =>
         v.row("top", ui.Box { gap: 16.0 }) { mut v =>
             v.col("stage", ui.Box { style: panel, w: .Fixed(STAGE_W), h: .Fixed(420.0) }) { mut v =>
                 v.canvas("monk", ui.Size { w: STAGE_W, h: 420.0 }) { mut c, _t => draw_monk(mut c, s.pose) }
             }
             v.col("side", ui.Box { style: panel, w: .Fixed(PAD_W), h: .Fixed(420.0) }) { mut v =>
-                v.canvas("pad", ui.Size { w: PAD_W, h: PAD_H }) { mut c, _t => draw_pad(mut c, s) }
+                v.stack("pad", ui.Box { w: .Fixed(PAD_W), h: .Fixed(PAD_H) }) { mut v =>
+                    v.canvas("ball", ui.Size { w: PAD_W, h: PAD_H }) { mut c, _t => draw_pad(mut c, s) }
+                    v.row("note", ui.Box { w: .Fill, justify: .End, pad: ui.Insets.xy(26.0, 24.0) }) { mut v =>
+                        v.text("name", if s.desk.gate { note_name(s.desk.note) } else { "" }, big)
+                    }
+                }
                 v.on_drag { ev =>
                     .Some(.Pad {
                         x: (ev.x - ev.rect.x - 30.0) / (PAD_W - 60.0)
@@ -249,7 +263,7 @@ fn draw(s: App, mut v: ui.View<Msg>) {
                 .Some(.PianoUp)
             }
         }
-        v.text("hint", "Drag the pad to sing. Or play A to P on your keyboard: Z and X change octave, 1 to 5 change the vowel.", hint)
+        v.text("hint", "Drag the pad to make him sing, or play A to P on your keyboard. Z and X change octave. 1 to 5 change the vowel.", hint)
     }
     v.on_input_masked(ui.InputMask.keys().with(.Text).with(.Blur)) { move ev =>
         match ev.kind {
@@ -277,7 +291,9 @@ fn show(desk: std.sync.Mutex<Desk>, level: std.sync.Atomic<u32>) -> u8 needs { u
     while r.next(
         mut s,
         { _s, mut sh =>
-            sh.window(ui.app.MAIN, "Brother Crimson", 880.0, 680.0)
+            sh.window_with(ui.app.MAIN, "Brother Crimson", ui.app.WindowSpec {
+                kind: .Standard { initial_size: ui.Size { w: 880.0, h: 690.0 }, min: .Some(ui.Size { w: 880.0, h: 690.0 }) }
+            })
             sh.every("frame", std.time.millis(16), .Frame)
         },
         { _id, s, mut v => draw(s, mut v) },

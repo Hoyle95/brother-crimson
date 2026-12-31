@@ -81,12 +81,29 @@ pub fn draw_monk(mut c: ui.canvas.Ctx, p: Pose) {
         drop_shape(mut c, cx + dx, floor * 0.40 + dy, 9.0 + p.open * 4.0, ink(INK_BLOOD, 0.35 + p.singing * 0.55))
     }
 
+    for i in 0..3u64 {
+        let travel = audio.wrap01(p.seconds * 0.45 + i.to_f32() / 3.0)
+        let r = 158.0 + travel * 120.0
+        let fade = p.open * p.singing * (1.0 - travel) * 0.5
+        c.arc(pt(cx, floor * 0.40), r, -0.55, 0.55, ui.canvas.StrokeStyle { width: 3.0, ink: ink(INK_GOLD, fade), caps: ui.CAP_ROUND })
+        c.arc(pt(cx, floor * 0.40), r, 2.5916, 3.6916, ui.canvas.StrokeStyle { width: 3.0, ink: ink(INK_GOLD, fade), caps: ui.CAP_ROUND })
+    }
+
     let base = floor + 40.0
     limb(mut c, x - 40.0, y + 150.0, cx - 135.0, base, 120.0, ink(INK_ROBE_DARK, 1.0))
     limb(mut c, x + 40.0, y + 150.0, cx + 135.0, base, 120.0, ink(INK_ROBE_DARK, 1.0))
     limb(mut c, x, y + 150.0, cx, base, 190.0, ink(INK_ROBE, 1.0))
     bend(mut c, pt(x - 62.0, y + 130.0), pt(cx - 70.0, y + 200.0), pt(cx - 92.0, base), 5.0, ink(INK_ROBE_DARK, 0.9))
     bend(mut c, pt(x + 62.0, y + 130.0), pt(cx + 70.0, y + 200.0), pt(cx + 92.0, base), 5.0, ink(INK_ROBE_DARK, 0.9))
+
+    for i in 0..13u64 {
+        let t = i.to_f32() / 12.0
+        let across = t * 2.0 - 1.0
+        let bx = x + across * 74.0
+        let by = y + 128.0 + (1.0 - across * across) * 44.0
+        limb(mut c, bx, by, bx, by, 11.0, ink(INK_LINE, 1.0))
+        limb(mut c, bx - 1.5, by - 1.5, bx - 1.5, by - 1.5, 6.5, ink(INK_GOLD, 0.9))
+    }
 
     limb(mut c, x, y - 40.0, x, y + 42.0, 198.0, ink(INK_ROBE_DARK, 1.0))
     limb(mut c, x, y - 38.0, x, y + 40.0, 186.0, ink(INK_ROBE_LIGHT, 1.0))
@@ -118,14 +135,20 @@ pub fn draw_monk(mut c: ui.canvas.Ctx, p: Pose) {
     let mw = 26.0 + (w - 26.0) * p.singing
     let mh = 3.0 + (h - 3.0) * p.singing * (0.35 + 0.65 * p.open)
     let my = y + 42.0 + mh * 0.18
-    blob(mut c, x, my, mw + 8.0, mh + 7.0, ink(0x9A3B3B, 0.35 + 0.65 * p.singing))
-    blob(mut c, x, my, mw, mh, ink(0x2B0508, 1.0))
+    if p.singing < 0.12 {
+        bend(mut c, pt(x - 15.0, my - 2.0), pt(x, my + 9.0), pt(x + 15.0, my - 2.0), 4.0, ink(INK_LINE, 1.0))
+    } else {
+        blob(mut c, x, my, mw + 8.0, mh + 7.0, ink(0x9A3B3B, 1.0))
+        blob(mut c, x, my, mw, mh, ink(0x2B0508, 1.0))
+    }
     if mh > 15.0 { blob(mut c, x, my + mh * 0.27, mw * 0.55, mh * 0.30, ink(0xC2404A, 1.0)) }
 
     let hx = cx + sway * 0.5
     let hy = floor - 62.0
     limb(mut c, cx - 118.0, floor - 8.0, hx - 24.0, hy + 24.0, 54.0, ink(INK_ROBE_LIGHT, 1.0))
     limb(mut c, cx + 118.0, floor - 8.0, hx + 24.0, hy + 24.0, 54.0, ink(INK_ROBE_LIGHT, 1.0))
+    limb(mut c, hx - 34.0, hy + 8.0, hx - 17.0, hy + 46.0, 9.0, ink(INK_GOLD, 1.0))
+    limb(mut c, hx + 34.0, hy + 8.0, hx + 17.0, hy + 46.0, 9.0, ink(INK_GOLD, 1.0))
     limb(mut c, hx - 8.0, hy + 26.0, hx - 4.0, hy - 26.0, 17.0, ink(INK_SKIN_DARK, 1.0))
     limb(mut c, hx + 8.0, hy + 26.0, hx + 4.0, hy - 26.0, 17.0, ink(INK_SKIN, 1.0))
 }

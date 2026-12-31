@@ -14,11 +14,11 @@ priv fn rig_on(mut r: Rig, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Ms
 
 test "every drawing fits and the layout is clean" {
     let r = Rig {}
-    let w = ui.Scene.open<Msg>(256, 880.0, 680.0)
+    let w = ui.Scene.open<Msg>(256, 880.0, 690.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(r, mut sh, ui.OutlineText {}, rig_draw)
     for id in ["top", "knobs", "piano", "hint"] {
-        assert w.rect_of(root_id().child(id)) is .Some(b) && b.y + b.h <= 680.0 && b.x + b.w <= 880.0
+        assert w.rect_of(root_id().child(id)) is .Some(b) && b.y + b.h <= 690.0 && b.x + b.w <= 880.0
     }
     assert w.slab.v.decl.canvases.len() == 9
     for rec in w.slab.v.decl.canvases { assert rec.dropped == 0 }
@@ -26,7 +26,7 @@ test "every drawing fits and the layout is clean" {
 
 test "holding the pad sings and letting go stops" {
     let r = Rig {}
-    let w = ui.Scene.open<Msg>(256, 880.0, 680.0)
+    let w = ui.Scene.open<Msg>(256, 880.0, 690.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(r, mut sh, ui.OutlineText {}, rig_draw)
     w.input_with(mut r, .Down { x: 860.0 - 40.0, y: 60.0 }, rig_draw, rig_on)
@@ -82,4 +82,10 @@ test "the sound card takes audio" {
         assert ok
         assert level.load(.Relaxed) > 100
     }
+}
+
+test "notes have their usual names" {
+    assert note_name(60.0) == "C4"
+    assert note_name(57.4) == "A3"
+    assert note_name(41.6) == "F#2"
 }
