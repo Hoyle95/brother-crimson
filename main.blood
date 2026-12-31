@@ -219,7 +219,7 @@ fn draw(s: App, mut v: ui.View<Msg>) {
     let hint = v.style(ui.Style { color: .Some(ink(INK_BONE, 0.6)), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
     let big = v.style(ui.Style { color: .Some(ink(INK_BONE, 0.9)), font: ui.Font.sized(22.0, ui.FACE_REGULAR) })
     v.col("root", ui.Box { style: page, w: .Fill, h: .Fill, gap: 16.0, align: .Center, justify: .Center }) { mut v =>
-        v.row("top", ui.Box { gap: 16.0 }) { mut v =>
+        v.row("top", ui.Box { w: .Fixed(PIANO_W), gap: 16.0 }) { mut v =>
             v.col("stage", ui.Box { style: panel, w: .Fixed(STAGE_W), h: .Fixed(420.0) }) { mut v =>
                 v.canvas("monk", ui.Size { w: STAGE_W, h: 420.0 }) { mut c, _t => draw_monk(mut c, s.pose) }
             }
@@ -246,7 +246,7 @@ fn draw(s: App, mut v: ui.View<Msg>) {
                 }
             }
         }
-        v.row("knobs", ui.Box { gap: 16.0 }) { mut v =>
+        v.row("knobs", ui.Box { w: .Fixed(PIANO_W), gap: 16.0 }) { mut v =>
             slider(mut v, s.desk, .Glide, "Glide")
             slider(mut v, s.desk, .Vibrato, "Vibrato")
             slider(mut v, s.desk, .Echo, "Echo")

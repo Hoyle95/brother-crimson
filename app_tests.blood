@@ -142,3 +142,13 @@ test "a small wobble does not change the piano key" {
     w.input_with(mut r, .Move { x: 78.0, y: 560.0 }, rig_draw, rig_on)
     assert r.app.desk.note == 42.0
 }
+
+test "everything stays centred in a large window" {
+    let r = Rig {}
+    let w = ui.Scene.open<Msg>(256, 1400.0, 900.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}, rig_draw)
+    for id in ["top", "knobs", "piano"] {
+        assert w.rect_of(root_id().child(id)) is .Some(b) && b.x == 282.0 && b.w == 836.0
+    }
+}
