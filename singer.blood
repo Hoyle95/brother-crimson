@@ -51,20 +51,37 @@ pub fn Singer.new() -> Singer {
     }
 }
 
-priv fn vowel_at(i: u64) -> audio.Vowel {
+priv fn vowel_at(i: u64) -> audio.FormantShape5 {
     match i {
-        0 => .U
-        1 => .O
-        2 => .A
-        3 => .E
-        _ => .I
+        0 => audio.satb_formants(.Tenor, .U)
+        1 => audio.satb_formants(.Tenor, .O)
+        2 => audio.satb_formants(.Tenor, .A)
+        3 => audio.FormantShape5 {
+            freqs: [420.0, 1700.0, 2550.0, 3100.0, 3900.0]
+            bws: [70.0, 95.0, 120.0, 130.0, 140.0]
+            gains: [1.0, 0.9, 0.6, 0.4, 0.18]
+        }
+        _ => audio.FormantShape5 {
+            freqs: [290.0, 2280.0, 2950.0, 3500.0, 4100.0]
+            bws: [60.0, 110.0, 140.0, 150.0, 160.0]
+            gains: [0.9, 1.9, 1.7, 1.2, 0.4]
+        }
     }
+}
+
+priv fn between(a: [f32; 5], b: [f32; 5], t: f32) -> [f32; 5] {
+    let out = a
+    for i in 0..5u64 { out[i] = a[i] + (b[i] - a[i]) * t }
+    out
 }
 
 priv fn mouth_shape(vowel: f32) -> audio.FormantShape5 {
     let at = audio.clamp_f32(vowel, 0.0, 1.0) * 4.0
     let i = std.num.min<u64>(at.to_u64(), 3)
-    audio.satb_morph(.Tenor, vowel_at(i), vowel_at(i + 1), at - i.to_f32())
+    let t = at - i.to_f32()
+    let a = vowel_at(i)
+    let b = vowel_at(i + 1)
+    audio.FormantShape5 { freqs: between(a.freqs, b.freqs, t), bws: between(a.bws, b.bws, t), gains: between(a.gains, b.gains, t) }
 }
 
 priv fn low_shape(vowel: f32, scale: f32) -> audio.FormantShape {

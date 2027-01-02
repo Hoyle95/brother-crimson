@@ -55,10 +55,10 @@ test "the last key held wins and releasing falls back" {
 }
 
 test "piano keys map to notes" {
-    assert piano_note(0.0, 0.9) == 41
-    assert piano_note(0.065, 0.1) == 42
-    assert piano_note(0.065, 0.9) == 41
-    assert piano_note(1.0, 0.9) == 65
+    assert piano_key(0.0, 0.9) == 0
+    assert piano_key(0.085, 0.1) == 1
+    assert piano_key(0.085, 0.9) == 0
+    assert piano_key(1.0, 0.9) == 17
 }
 
 test "samples pack as left then right" {
@@ -131,7 +131,7 @@ priv fn cuts_out(x: f32, y: f32) -> bool {
 }
 
 test "a held piano key keeps singing when the keyboard loses focus" {
-    assert !cuts_out(50.0, 600.0)
+    assert !cuts_out(176.0, 600.0)
 }
 
 test "a held pad keeps singing when the keyboard loses focus" {
@@ -143,12 +143,12 @@ test "a small wobble does not change the piano key" {
     let w = ui.Scene.open<Msg>(256, 880.0, 690.0)
     let sh = ui.FakeShell {}
     let _ = w.step_with(r, mut sh, ui.OutlineText {}, rig_draw)
-    w.input_with(mut r, .Down { x: 96.0, y: 560.0 }, rig_draw, rig_on)
-    assert r.app.desk.note == 43.0
-    w.input_with(mut r, .Move { x: 92.0, y: 560.0 }, rig_draw, rig_on)
-    assert r.app.desk.note == 43.0
-    w.input_with(mut r, .Move { x: 78.0, y: 560.0 }, rig_draw, rig_on)
-    assert r.app.desk.note == 42.0
+    w.input_with(mut r, .Down { x: 246.0, y: 560.0 }, rig_draw, rig_on)
+    assert r.app.desk.note == 50.0
+    w.input_with(mut r, .Move { x: 242.0, y: 560.0 }, rig_draw, rig_on)
+    assert r.app.desk.note == 50.0
+    w.input_with(mut r, .Move { x: 231.0, y: 560.0 }, rig_draw, rig_on)
+    assert r.app.desk.note == 49.0
 }
 
 test "everything stays centred in a large window" {
@@ -159,4 +159,118 @@ test "everything stays centred in a large window" {
     for id in ["top", "knobs", "piano"] {
         assert w.rect_of(root_id().child(id)) is .Some(b) && b.x == 282.0 && b.w == 836.0
     }
+}
+
+priv fn type_key(mut w: ui.Scene<Msg>, mut r: Rig, text: str) {
+    w.input_with(mut r, .Commit { text: text.clone() }, rig_draw, rig_on)
+}
+
+test "the pad changes only the vowel while a key is held" {
+    let r = Rig {}
+    let w = ui.Scene.open<Msg>(256, 880.0, 690.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}, rig_draw)
+    w.input_with(mut r, .Down { x: 300.0, y: 660.0 }, rig_draw, rig_on)
+    w.input_with(mut r, .Up { x: 300.0, y: 660.0 }, rig_draw, rig_on)
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}, rig_draw)
+    assert w.focused() == root_id()
+    type_key(mut w, mut r, "d")
+    assert r.app.desk.gate && r.app.desk.note == 52.0
+    r.notes.clear()
+    w.input_with(mut r, .Down { x: 820.0, y: 60.0 }, rig_draw, rig_on)
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}, rig_draw)
+    assert r.app.desk.vowel > 0.8 && r.app.desk.note == 52.0
+    w.input_with(mut r, .Move { x: 600.0, y: 380.0 }, rig_draw, rig_on)
+    assert r.app.desk.vowel < 0.2 && r.app.desk.note == 52.0
+    type_key(mut w, mut r, "5")
+    assert r.app.desk.vowel == 1.0
+    w.input_with(mut r, .Up { x: 600.0, y: 380.0 }, rig_draw, rig_on)
+    for on in r.notes { assert on }
+    assert r.app.held.len() == 1
+    assert w.focused() == root_id()
+}
+
+test "number keys change the vowel while the mouse holds the piano" {
+    let r = Rig {}
+    let w = ui.Scene.open<Msg>(256, 880.0, 690.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}, rig_draw)
+    w.input_with(mut r, .Down { x: 176.0, y: 600.0 }, rig_draw, rig_on)
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}, rig_draw)
+    type_key(mut w, mut r, "5")
+    assert r.app.desk.gate && r.app.desk.vowel == 1.0
+    type_key(mut w, mut r, "1")
+    assert r.app.desk.gate && r.app.desk.vowel == 0.0
+}
+
+test "arrows slide the vowel under a held note" {
+    let r = Rig {}
+    let w = ui.Scene.open<Msg>(256, 880.0, 690.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}, rig_draw)
+    w.input_with(mut r, .Down { x: 300.0, y: 660.0 }, rig_draw, rig_on)
+    w.input_with(mut r, .Up { x: 300.0, y: 660.0 }, rig_draw, rig_on)
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}, rig_draw)
+    type_key(mut w, mut r, "a")
+    w.input_with(mut r, .Key { key: .Right }, rig_draw, rig_on)
+    for _ in 0..10u64 { r.app.update(.Frame, 0.5) }
+    assert r.app.desk.vowel > 0.65 && r.app.desk.vowel < 0.75
+    assert r.app.desk.gate && r.app.desk.note == 48.0
+    r.app.update(.Slide { right: true, down: false }, 0.5)
+    let rest = r.app.desk.vowel
+    r.app.update(.Frame, 0.5)
+    assert r.app.desk.vowel == rest
+}
+
+test "letting go of a key while steering goes quiet, and the next key sings" {
+    let s = App {}
+    s.update(.KeyDown { ch: 'a' }, 0.0)
+    s.update(.Pad { x: 0.2, y: 0.9, down: true }, 0.0)
+    s.update(.KeyUp { ch: 'a' }, 0.0)
+    assert !s.desk.gate
+    s.update(.KeyDown { ch: 'd' }, 0.0)
+    assert s.desk.gate && s.desk.note == 52.0 && s.desk.strikes == 2
+    s.update(.KeysOff, 0.0)
+    assert !s.desk.gate
+}
+
+test "every piano key has its own keyboard key and sings the same note" {
+    assert KEY_ROW.len() == TOP_KEY.to_u64() + 1
+    for i in 0..KEY_ROW.len() {
+        for octave in 0..3u64 {
+            let typed = App { octave: octave.to_i32() - 1 }
+            typed.update(.KeyDown { ch: KEY_ROW.byte(i) }, 0.0)
+            let clicked = App { octave: octave.to_i32() - 1 }
+            clicked.update(.Piano { key: i.to_i32() }, 0.0)
+            assert typed.desk.gate && typed.desk.note == clicked.desk.note
+            assert typed.desk.note == (36 + 12 * octave.to_i32() + i.to_i32()).to_f32()
+        }
+    }
+    let seen: Vec<i32> = []
+    for i in 0..704u64 {
+        for y in [0.2f32, 0.9] {
+            let k = piano_key((i.to_f32() + 0.5) / 704.0, y)
+            if !seen.contains(k) { seen.push(k) }
+        }
+    }
+    assert seen.len() == 18
+}
+
+test "the octave buttons move a held note and stop at the ends" {
+    let r = Rig {}
+    let w = ui.Scene.open<Msg>(256, 880.0, 690.0)
+    let sh = ui.FakeShell {}
+    let _ = w.step_with(r, mut sh, ui.OutlineText {}, rig_draw)
+    r.app.update(.KeyDown { ch: 'a' }, 0.5)
+    r.notes.clear()
+    let wanted: [f32; 4] = [60.0, 60.0, 48.0, 36.0]
+    for i in 0..4u64 {
+        let x: f32 = if i < 2 { 120.0 } else { 40.0 }
+        w.input_with(mut r, .Down { x, y: 580.0 }, rig_draw, rig_on)
+        w.input_with(mut r, .Up { x, y: 580.0 }, rig_draw, rig_on)
+        let _ = w.step_with(r, mut sh, ui.OutlineText {}, rig_draw)
+        assert r.app.desk.note == wanted[i]
+        assert w.focused() == root_id()
+    }
+    for on in r.notes { assert on }
 }

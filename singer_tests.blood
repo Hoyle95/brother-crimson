@@ -43,6 +43,20 @@ test "the vowel moves the second formant" {
     assert low_ooh > low_eee * 10.0
 }
 
+priv fn brightness(vowel: f32) -> f32 {
+    let xs = sing(dry(45.0, vowel), 48000)
+    let high: f32 = 0.0
+    for k in 20..30u64 { high += power_at(xs, k.to_f32() * 110.0) }
+    let low: f32 = 0.0
+    for k in 1..8u64 { low += power_at(xs, k.to_f32() * 110.0) }
+    high / low
+}
+
+test "ee is far brighter than every other vowel" {
+    let ee = brightness(1.0)
+    for i in 0..4u64 { assert ee > brightness(i.to_f32() * 0.25) * 4.0 }
+}
+
 test "stays in range with everything turned up" {
     let d = Desk { gate: true, note: 60.0, glide: 1.0, vibrato: 1.0, echo: 1.0, temple: 1.0, size: 1.0, volume: 1.0 }
     let loudest: f32 = 0.0

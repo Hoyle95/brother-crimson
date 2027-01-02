@@ -10,7 +10,8 @@ Get the file for your system from the [latest release](https://github.com/Hoyle9
 
 | System | Needs | File |
 |---|---|---|
-| Windows | 64-bit Windows 10 or 11 | `Brother-Crimson-Windows.zip` |
+| Windows | 64-bit Windows 10 or 11, Intel or AMD | `Brother-Crimson-Windows.zip` |
+| Windows on ARM | Windows 11 on a Snapdragon or other ARM processor | `Brother-Crimson-Windows-ARM.zip` |
 | Mac | Apple silicon, macOS 15 or newer | `Brother-Crimson-Mac.zip` |
 | Linux | 64-bit Intel or AMD, a Vulkan graphics driver | `Brother-Crimson-Linux.tar.gz` |
 
@@ -28,9 +29,12 @@ You can also play the piano on screen, or use your keyboard:
 
 | Keys | What they do |
 |---|---|
-| A to P | Play notes |
-| Z and X | Go down or up an octave |
+| The letters on the piano, A to ' | Play notes |
+| Z and X, or the Octave buttons | Go down or up an octave |
+| Left and right arrows | Slide through the vowels |
 | 1 to 5 | Sing ooh, oh, ah, eh or ee |
+
+You can change the vowel while you hold a note. If you drag the pad while holding a key, the pad changes only the vowel and the key keeps its note.
 
 The sliders change the glide between notes, vibrato, echo, temple reverb, head size and volume. A bigger head sounds deeper.
 
@@ -44,7 +48,7 @@ cd brother-crimson
 blood build -o brother-crimson
 ```
 
-On Windows, use `-o brother-crimson.exe`.
+On Windows, use `-o brother-crimson.exe`. For Windows on ARM, run `bash tools/windows_arm.sh built` in Git Bash on an Intel or AMD PC. It also needs Visual Studio's ARM64 build tools.
 
 ## Licence
 

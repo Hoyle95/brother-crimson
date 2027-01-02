@@ -174,3 +174,83 @@ jobs:
           path: |
             Brother-Crimson-Mac.zip
             pictures
+  windows-arm-build:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install Blood
+        run: |
+          cd "$RUNNER_TEMP"
+          base="https://github.com/anomalyco/blood/releases/download/v$BLOOD"
+          curl -fsSLO "$base/blood-$BLOOD-windows-x86_64.zip"
+          curl -fsSLO "$base/SHA256SUMS.txt"
+          grep "  blood-$BLOOD-windows-x86_64.zip\$" SHA256SUMS.txt | tr -d '\r' | sha256sum -c -
+          curl -fsSL "https://raw.githubusercontent.com/anomalyco/blood/v$BLOOD/tools/install/install.ps1" -o install.ps1
+          powershell -ExecutionPolicy Bypass -File install.ps1 -ArchivePath "blood-$BLOOD-windows-x86_64.zip" -ChecksumsPath SHA256SUMS.txt -InstallRoot "$(cygpath -w "$PWD/blood")" -NoPathUpdate
+          echo "$(cygpath -w "$PWD/blood/bin")" >> "$GITHUB_PATH"
+          clang --version
+      - name: Build
+        run: bash tools/windows_arm.sh built
+      - name: Pack
+        run: |
+          mkdir Brother-Crimson
+          cp built/brother-crimson.exe LICENSE Brother-Crimson/
+          { cat "$RUNNER_TEMP/blood/THIRD-PARTY-NOTICES.md"; printf '\n## Blood\n\n'; cat "$RUNNER_TEMP/blood/LICENSE"; } > Brother-Crimson/THIRD-PARTY-NOTICES.txt
+          studio=$("/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe" -latest -products '*' -property installationPath | tr -d '\r')
+          cp "$(find "$(cygpath "$studio")/VC/Redist/MSVC" -ipath '*/arm64/Microsoft.VC*.CRT/vcruntime140.dll' -not -ipath '*onecore*' | sort | tail -1)" Brother-Crimson/
+          cp Brother-Crimson/vcruntime140.dll built/
+          powershell -Command "Compress-Archive Brother-Crimson Brother-Crimson-Windows-ARM.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-arm
+          path: |
+            Brother-Crimson-Windows-ARM.zip
+            built
+  windows-arm:
+    needs: windows-arm-build
+    runs-on: windows-11-arm
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-arm
+      - name: Pictures and song
+        shell: pwsh
+        run: |
+          "$env:PROCESSOR_ARCHITECTURE"
+          New-Item -ItemType Directory pictures | Out-Null
+          ./built/preview.exe pictures
+          if ($LASTEXITCODE -ne 0) { throw "preview failed, code $LASTEXITCODE" }
+          python -m pip -q install pillow
+          python tools/pictures.py pictures
+      - name: Open the real app
+        shell: powershell
+        run: |
+          Expand-Archive Brother-Crimson-Windows-ARM.zip opened
+          $app = Start-Process opened/Brother-Crimson/brother-crimson.exe -PassThru
+          $null = $app.Handle
+          Start-Sleep 6
+          $app.Refresh()
+          if ($app.HasExited) { throw "closed by itself, code $($app.ExitCode)" }
+          if ($app.MainWindowTitle -ne "Brother Crimson") { throw "no window" }
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          $null = (New-Object -ComObject WScript.Shell).AppActivate($app.Id)
+          [System.Windows.Forms.SendKeys]::SendWait("h")
+          $size = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+          $shot = New-Object System.Drawing.Bitmap $size.Width, $size.Height
+          [System.Drawing.Graphics]::FromImage($shot).CopyFromScreen(0, 0, 0, 0, $shot.Size)
+          $shot.Save("$PWD/pictures/windows-arm-window.png")
+          $null = $app.CloseMainWindow()
+          if (-not $app.WaitForExit(10000)) { throw "did not close" }
+          if ($app.ExitCode -ne 0) { throw "closed badly, code $($app.ExitCode)" }
+          "closed cleanly"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-arm-pictures
+          path: pictures

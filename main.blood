@@ -3,16 +3,18 @@ namespace brother_crimson
 priv const PAD_W: f32 = 300.0
 priv const PAD_H: f32 = 390.0
 priv const STAGE_W: f32 = 520.0
-priv const PIANO_W: f32 = 836.0
+priv const WIDE: f32 = 836.0
+priv const PIANO_W: f32 = 704.0
+priv const OCTAVE_W: f32 = 116.0
 priv const PIANO_H: f32 = 96.0
 priv const WOBBLE: f32 = 6.0
 priv const BLACK_TALL: f32 = 0.6
-priv const WHITE_KEYS: u64 = 15
-priv const LOW_NOTE: i32 = 41
-priv const PAD_LOW: f32 = 41.0
-priv const PAD_SPAN: f32 = 24.0
-priv const KEY_ROW: str = "awsedftgyhujkolp"
-priv const HOW_TO_PLAY: str = "Drag the pad to make him sing, or play A to P on your keyboard. Z and X change octave. 1 to 5 change the vowel."
+priv const WHITE_KEYS: u64 = 11
+priv const LOW_NOTE: i32 = 48
+priv const TOP_KEY: f32 = 17.0
+priv const KEY_ROW: str = "awsedftgyhujkolp;'"
+priv const SLIDE_STEP: f32 = 0.02
+priv const HOW_TO_PLAY: str = "Hold the keys shown on the piano, or drag the pad. Left and right arrows or 1 to 5 change the vowel. Z and X change octave."
 priv const NO_SOUND: str = "He can't find anywhere to play sound. Connect speakers or headphones and he'll start by himself."
 
 @derive(Copy, Eq)
@@ -24,14 +26,17 @@ pub enum Msg {
     KeyDown { ch: u8 }
     KeyUp { ch: u8 }
     KeysOff
+    Refocus
+    Slide { right: bool, down: bool }
     Pad { x: f32, y: f32, down: bool }
-    Piano { note: i32 }
+    Piano { key: i32 }
     PianoUp
+    Octave { step: i32 }
     Turn { knob: Knob, value: f32, done: bool }
 }
 
 @derive(Copy)
-pub struct Held { pub ch: u8, pub note: i32 }
+pub struct Held { pub ch: u8, pub key: i32 }
 
 pub struct App {
     pub desk: Desk = Desk {}
@@ -39,7 +44,10 @@ pub struct App {
     pub octave: i32 = 0
     pub piano: Option<i32> = .None
     pub pad: bool = false
-    pub pad_note: f32 = 53.0
+    pub steering: bool = false
+    pub left: bool = false
+    pub right: bool = false
+    pub pad_key: f32 = 5.0
     pub ready: bool = false
     pub silent: bool = false
     pub pose: Pose = Pose {}
@@ -59,10 +67,15 @@ priv fn lower(ch: u32) -> u8 {
     if c < 128 { c.to_u8() } else { 0 }
 }
 
+priv fn App.low_note(s: App) -> i32 { LOW_NOTE + s.octave * 12 }
+
+priv fn App.shift(mut s: App, step: i32) { s.octave = std.num.clamp<i32>(s.octave + step, -1, 1) }
+
 pub fn App.current_note(s: App) -> Option<f32> {
-    if s.pad { return .Some(s.pad_note) }
-    if s.piano is .Some(n) { return .Some(n.to_f32()) }
-    if s.held.len() > 0 { return .Some(s.held[s.held.len() - 1].note.to_f32()) }
+    let low = s.low_note().to_f32()
+    if s.piano is .Some(k) { return .Some(low + k.to_f32()) }
+    if s.held.len() > 0 { return .Some(low + s.held[s.held.len() - 1].key.to_f32()) }
+    if s.pad && !s.steering { return .Some(low + s.pad_key) }
     .None
 }
 
@@ -101,6 +114,10 @@ pub fn App.update(mut s: App, msg: Msg, loudness: f32) {
     let was_singing = s.current_note() is .Some(_)
     match msg {
         .Frame => {
+            if s.left != s.right {
+                let step = if s.right { SLIDE_STEP } else { -SLIDE_STEP }
+                s.desk.vowel = audio.clamp_f32(s.desk.vowel + step, 0.0, 1.0)
+            }
             let p = s.pose
             let singing: f32 = if s.desk.gate { 1.0 } else { 0.0 }
             let lift = if s.desk.gate { audio.clamp_f32((s.desk.note - 48.0) / 24.0, 0.0, 1.0) } else { 0.0 }
@@ -113,43 +130,51 @@ pub fn App.update(mut s: App, msg: Msg, loudness: f32) {
             }
         }
         .KeyDown { ch } => {
-            if ch == 'z' { s.octave = std.num.max<i32>(s.octave - 1, -1) }
-            if ch == 'x' { s.octave = std.num.min<i32>(s.octave + 1, 1) }
+            if ch == 'z' { s.shift(-1) }
+            if ch == 'x' { s.shift(1) }
             if ch >= '1' && ch <= '5' { s.desk.vowel = (ch - '1').to_f32() * 0.25 }
             for h in s.held { if h.ch == ch { return } }
-            if key_offset(ch) is .Some(k) { s.held.push(Held { ch, note: 48 + k + s.octave * 12 }) }
+            if key_offset(ch) is .Some(k) { s.held.push(Held { ch, key: k }) }
         }
         .KeyUp { ch } => s.held.retain({ h => h.ch != ch })
-        .KeysOff => s.held.clear()
+        .KeysOff => {
+            s.held.clear()
+            s.left = false
+            s.right = false
+        }
+        .Refocus => {}
+        .Slide { right, down } => if right { s.right = down } else { s.left = down }
         .Pad { x, y, down } => {
+            if down && !s.pad { s.steering = s.held.len() > 0 }
             s.pad = down
             s.desk.vowel = audio.clamp_f32(x, 0.0, 1.0)
-            s.pad_note = PAD_LOW + PAD_SPAN * (1.0 - audio.clamp_f32(y, 0.0, 1.0))
+            s.pad_key = TOP_KEY * (1.0 - audio.clamp_f32(y, 0.0, 1.0))
         }
-        .Piano { note } => s.piano = .Some(note)
+        .Piano { key } => s.piano = .Some(key)
         .PianoUp => s.piano = .None
+        .Octave { step } => s.shift(step)
         .Turn { knob, value, done: _ } => set_knob(mut s.desk, knob, audio.clamp_f32(value, 0.0, 1.0))
     }
     if !was_singing && s.current_note() is .Some(_) { s.desk.strikes = s.desk.strikes.wrapping_add(1) }
     s.settle()
 }
 
-priv fn white_note(i: u64) -> i32 {
-    let steps: [i32; 7] = [0, 2, 4, 6, 7, 9, 11]
-    LOW_NOTE + (i / 7).to_i32() * 12 + steps[i % 7]
+priv fn white_key(i: u64) -> i32 {
+    let steps: [i32; 7] = [0, 2, 4, 5, 7, 9, 11]
+    (i / 7).to_i32() * 12 + steps[i % 7]
 }
 
-priv fn has_black(i: u64) -> bool { i + 1 < WHITE_KEYS && white_note(i + 1) - white_note(i) == 2 }
+priv fn has_black(i: u64) -> bool { i + 1 < WHITE_KEYS && white_key(i + 1) - white_key(i) == 2 }
 
-priv fn piano_note(x: f32, y: f32) -> i32 {
+priv fn piano_key(x: f32, y: f32) -> i32 {
     let at = audio.clamp_f32(x, 0.0, 0.9999) * WHITE_KEYS.to_f32()
     let i = at.to_u64()
     let part = at - i.to_f32()
     if y < BLACK_TALL {
-        if part > 0.7 && has_black(i) { return white_note(i) + 1 }
-        if part < 0.3 && i > 0 && has_black(i - 1) { return white_note(i) - 1 }
+        if part > 0.7 && has_black(i) { return white_key(i) + 1 }
+        if part < 0.3 && i > 0 && has_black(i - 1) { return white_key(i) - 1 }
     }
-    white_note(i)
+    white_key(i)
 }
 
 priv fn note_name(note: f32) -> str {
@@ -170,8 +195,8 @@ priv fn draw_pad(mut c: ui.canvas.Ctx, s: App) {
         limb(mut c, 20.0, y, w - 20.0, y, 1.5, ink(INK_BONE, 0.10))
     }
     let x = 30.0 + (w - 60.0) * s.pose.vowel
-    let note = if s.desk.gate { s.desk.note } else { s.pad_note }
-    let y = 20.0 + (h - 40.0) * (1.0 - audio.clamp_f32((note - PAD_LOW) / PAD_SPAN, 0.0, 1.0))
+    let note = if s.desk.gate { s.desk.note } else { s.low_note().to_f32() + s.pad_key }
+    let y = 20.0 + (h - 40.0) * (1.0 - audio.clamp_f32((note - s.low_note().to_f32()) / TOP_KEY, 0.0, 1.0))
     let r = 34.0 + s.pose.open * 34.0
     limb(mut c, x, y, x, y, r * 1.8, ink(INK_BLOOD, 0.10 + 0.12 * s.pose.singing))
     limb(mut c, x, y, x, y, r, ink(INK_BLOOD, 0.95))
@@ -181,19 +206,19 @@ priv fn draw_pad(mut c: ui.canvas.Ctx, s: App) {
 priv fn draw_piano(mut c: ui.canvas.Ctx, s: App) {
     let step = c.bounds.w / WHITE_KEYS.to_f32()
     let h = c.bounds.h
-    let lit: i32 = if s.desk.gate { std.f32.round(s.desk.note).to_i32() } else { -1 }
+    let lit: i32 = if s.desk.gate { std.f32.round(s.desk.note).to_i32() - s.low_note() } else { -1 }
     for i in 0..WHITE_KEYS {
         let x = (i.to_f32() + 0.5) * step
-        let color = if white_note(i) == lit { ink(INK_BLOOD, 1.0) } else { ink(INK_BONE, 1.0) }
+        let color = if white_key(i) == lit { ink(INK_BLOOD, 1.0) } else { ink(INK_BONE, 1.0) }
         c.line(pt(x, 0.0), pt(x, h - 6.0), ui.canvas.StrokeStyle { width: step - 3.0, ink: color })
         limb(mut c, x - step * 0.5 + 7.0, h - 6.0, x + step * 0.5 - 7.0, h - 6.0, 11.0, color)
     }
     for i in 0..WHITE_KEYS {
         if has_black(i) {
             let x = (i.to_f32() + 1.0) * step
-            let color = if white_note(i) + 1 == lit { ink(INK_BLOOD, 1.0) } else { ink(0x34161C, 1.0) }
+            let color = if white_key(i) + 1 == lit { ink(INK_BLOOD, 1.0) } else { ink(0x34161C, 1.0) }
             let wide = step * 0.58
-            c.line(pt(x, 0.0), pt(x, h * BLACK_TALL), ui.canvas.StrokeStyle { width: wide, ink: ink(INK_NIGHT, 1.0) })
+            c.line(pt(x, -2.0), pt(x, h * BLACK_TALL), ui.canvas.StrokeStyle { width: wide, ink: ink(INK_NIGHT, 1.0) })
             c.line(pt(x, 0.0), pt(x, h * BLACK_TALL - 9.0), ui.canvas.StrokeStyle { width: wide - 8.0, ink: color })
         }
     }
@@ -216,6 +241,59 @@ priv fn slider(mut v: ui.View<Msg>, d: Desk, k: Knob, name: str) {
     }
 }
 
+priv fn key_label(key: i32) -> str {
+    let c: u32 = std.text.ascii_upper(KEY_ROW.byte(key.to_u64())).to_u32()
+    std.text.from_scalar(c)
+}
+
+priv fn draw_labels(mut v: ui.View<Msg>, s: App) {
+    let step = PIANO_W / WHITE_KEYS.to_f32()
+    let dark = v.style(ui.Style { color: .Some(ink(INK_NIGHT, 1.0)), font: ui.Font.sized(14.0, ui.FACE_REGULAR) })
+    let pale = v.style(ui.Style { color: .Some(ink(INK_BONE, 0.8)), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+    let small = v.style(ui.Style { color: .Some(ink(INK_NIGHT, 0.8)), font: ui.Font.sized(10.0, ui.FACE_REGULAR) })
+    v.row("whites", ui.Box { w: .Fixed(PIANO_W), h: .Fixed(PIANO_H) }) { mut v =>
+        for i in 0..WHITE_KEYS {
+            v.col_ix(i, ui.Box { w: .Fixed(step), h: .Fixed(PIANO_H), align: .Center, justify: .End, pad: ui.Insets.all(6.0) }) { mut v =>
+                if i % 7 == 0 { v.text("note", note_name((s.low_note() + white_key(i)).to_f32()), small) }
+                v.text("key", key_label(white_key(i)), dark)
+            }
+        }
+    }
+    v.row("blacks", ui.Box { w: .Fixed(PIANO_W), h: .Fixed(PIANO_H * BLACK_TALL), pad: ui.Insets.xy(step * 0.5, 0.0) }) { mut v =>
+        for i in 0..WHITE_KEYS - 1 {
+            v.col_ix(i, ui.Box { w: .Fixed(step), h: .Fixed(PIANO_H * BLACK_TALL), align: .Center, justify: .End, pad: ui.Insets.all(12.0) }) { mut v =>
+                if has_black(i) { v.text("key", key_label(white_key(i) + 1), pale) }
+            }
+        }
+    }
+}
+
+priv fn octave_button(mut v: ui.View<Msg>, name: str, sign: str, step: i32, usable: bool) {
+    let face = v.style(ui.Style { bg: .Some(ink(INK_PANEL, 1.0)), radius: 10.0 })
+    let mark = v.style(ui.Style { color: .Some(ink(INK_BONE, if usable { 0.95 } else { 0.25 })), font: ui.Font.sized(24.0, ui.FACE_REGULAR) })
+    v.col(name, ui.Box { style: face, w: .Fixed(38.0), h: .Fixed(52.0), align: .Center, justify: .Center }) { mut v => v.text("sign", sign, mark) }
+    v.on_click(.Octave { step })
+}
+
+priv fn draw_octave(mut v: ui.View<Msg>, s: App) {
+    let quiet = v.style(ui.Style { color: .Some(ink(INK_BONE, 0.7)), font: ui.Font.sized(12.0, ui.FACE_REGULAR) })
+    let big = v.style(ui.Style { color: .Some(ink(INK_BONE, 1.0)), font: ui.Font.sized(30.0, ui.FACE_REGULAR) })
+    let low = s.low_note()
+    v.col("octave", ui.Box { w: .Fixed(OCTAVE_W), h: .Fixed(PIANO_H), align: .Center, justify: .SpaceBetween }) { mut v =>
+        v.text("title", "Octave", quiet)
+        v.row("change", ui.Box { w: .Fill, align: .Center, justify: .SpaceBetween }) { mut v =>
+            octave_button(mut v, "lower", "−", -1, s.octave > -1)
+            v.text("now", "${low / 12 - 1}", big)
+            octave_button(mut v, "higher", "+", 1, s.octave < 1)
+        }
+        v.row("keys", ui.Box { w: .Fill, justify: .SpaceBetween, pad: ui.Insets.xy(15.0, 0.0) }) { mut v =>
+            v.text("z", "Z", quiet)
+            v.text("range", "${note_name(low.to_f32())} to ${note_name(low.to_f32() + TOP_KEY)}", quiet)
+            v.text("x", "X", quiet)
+        }
+    }
+}
+
 pub fn draw(s: App, mut v: ui.View<Msg>) {
     let page = v.style(ui.Style { bg: .Some(ink(INK_NIGHT, 1.0)), pad: ui.Insets.all(22.0) })
     let panel = v.style(ui.Style { bg: .Some(ink(INK_PANEL, 1.0)), radius: 16.0, clip_children: true })
@@ -223,7 +301,7 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
     let hint = v.style(ui.Style { color: .Some(ink(INK_BONE, 0.6)), font: ui.Font.sized(13.0, ui.FACE_REGULAR) })
     let big = v.style(ui.Style { color: .Some(ink(INK_BONE, 0.9)), font: ui.Font.sized(22.0, ui.FACE_REGULAR) })
     v.col("root", ui.Box { style: page, w: .Fill, h: .Fill, gap: 16.0, align: .Center, justify: .Center }) { mut v =>
-        v.row("top", ui.Box { w: .Fixed(PIANO_W), gap: 16.0 }) { mut v =>
+        v.row("top", ui.Box { w: .Fixed(WIDE), gap: 16.0 }) { mut v =>
             v.col("stage", ui.Box { style: panel, w: .Fixed(STAGE_W), h: .Fixed(420.0) }) { mut v =>
                 v.canvas("monk", ui.Size { w: STAGE_W, h: 420.0 }) { mut c, _t => draw_monk(mut c, s.pose) }
             }
@@ -250,7 +328,7 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
                 }
             }
         }
-        v.row("knobs", ui.Box { w: .Fixed(PIANO_W), gap: 16.0 }) { mut v =>
+        v.row("knobs", ui.Box { w: .Fixed(WIDE), gap: 16.0 }) { mut v =>
             slider(mut v, s.desk, .Glide, "Glide")
             slider(mut v, s.desk, .Vibrato, "Vibrato")
             slider(mut v, s.desk, .Echo, "Echo")
@@ -258,15 +336,21 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
             slider(mut v, s.desk, .Size, "Head size")
             slider(mut v, s.desk, .Volume, "Volume")
         }
-        v.canvas("piano", ui.Size { w: PIANO_W, h: PIANO_H }) { mut c, _t => draw_piano(mut c, s) }
-        v.on_drag { ev =>
-            if ev.kind is .Start | .Move {
-                let still = (ev.x - ev.start_x).abs() < WOBBLE && (ev.y - ev.start_y).abs() < WOBBLE
-                let x = if still { ev.start_x } else { ev.x }
-                let y = if still { ev.start_y } else { ev.y }
-                .Some(.Piano { note: piano_note((x - ev.rect.x) / ev.rect.w, (y - ev.rect.y) / ev.rect.h) })
-            } else {
-                .Some(.PianoUp)
+        v.row("piano", ui.Box { w: .Fixed(WIDE), gap: 16.0 }) { mut v =>
+            draw_octave(mut v, s)
+            v.stack("keys", ui.Box { w: .Fixed(PIANO_W), h: .Fixed(PIANO_H) }) { mut v =>
+                v.canvas("ivory", ui.Size { w: PIANO_W, h: PIANO_H }) { mut c, _t => draw_piano(mut c, s) }
+                draw_labels(mut v, s)
+            }
+            v.on_drag { ev =>
+                if ev.kind is .Start | .Move {
+                    let still = (ev.x - ev.start_x).abs() < WOBBLE && (ev.y - ev.start_y).abs() < WOBBLE
+                    let x = if still { ev.start_x } else { ev.x }
+                    let y = if still { ev.start_y } else { ev.y }
+                    .Some(.Piano { key: piano_key((x - ev.rect.x) / ev.rect.w, (y - ev.rect.y) / ev.rect.h) })
+                } else {
+                    .Some(.PianoUp)
+                }
             }
         }
         v.text("hint", if s.silent { NO_SOUND } else { HOW_TO_PLAY }, hint)
@@ -275,7 +359,11 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
         match ev.kind {
             .Text { text } => if text.len() == 1 { .Send(.KeyDown { ch: lower(text.byte(0).to_u32()) }) } else { .Pass }
             .KeyUp { key: .Char { ch } } => .Send(.KeyUp { ch: lower(ch) })
-            .Blur => .Send(.KeysOff)
+            .Key { key: .Left, repeat: _ } => .Send(.Slide { right: false, down: true })
+            .Key { key: .Right, repeat: _ } => .Send(.Slide { right: true, down: true })
+            .KeyUp { key: .Left } => .Send(.Slide { right: false, down: false })
+            .KeyUp { key: .Right } => .Send(.Slide { right: true, down: false })
+            .Blur => .Send(.Refocus)
             _ => .Pass
         }
     }
@@ -284,7 +372,7 @@ pub fn draw(s: App, mut v: ui.View<Msg>) {
 priv fn wants_focus(m: Msg) -> bool {
     match m {
         .Pad { x: _, y: _, down } => !down
-        .PianoUp => true
+        .PianoUp | .Refocus | .Octave { step: _ } => true
         .Turn { knob: _, value: _, done } => done
         _ => false
     }
@@ -300,6 +388,7 @@ priv fn show(b: Booth) -> u8 needs { ui.WindowHost } {
             sh.window_with(ui.app.MAIN, "Brother Crimson", ui.app.WindowSpec {
                 kind: .Standard { initial_size: ui.Size { w: 880.0, h: 690.0 }, min: .Some(ui.Size { w: 880.0, h: 690.0 }) }
             })
+            sh.on_change { info => if info.focused { .Refocus } else { .KeysOff } }
             sh.every("frame", std.time.millis(16), .Frame)
         },
         { _id, s, mut v => draw(s, mut v) },
