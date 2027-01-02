@@ -224,8 +224,8 @@ jobs:
         run: |
           "$env:PROCESSOR_ARCHITECTURE"
           New-Item -ItemType Directory pictures | Out-Null
-          ./built/preview.exe pictures
-          if ($LASTEXITCODE -ne 0) { throw "preview failed, code $LASTEXITCODE" }
+          $preview = Start-Process ./built/preview.exe pictures -NoNewWindow -Wait -PassThru
+          if ($preview.ExitCode -ne 0) { throw "preview failed, code $($preview.ExitCode)" }
           python -m pip -q install pillow
           python tools/pictures.py pictures
       - name: Open the real app
